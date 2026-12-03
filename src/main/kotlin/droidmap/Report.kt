@@ -100,13 +100,13 @@ private fun navigation(g: Graph, out: MutableList<String>) {
         out.add("| `${d.label}` | ${d.attrs.str("api")} | ${list(shows)} | ${list(from)} |")
     }
     out.add("")
-    // Screen to screen: a navigate call in a screen's code starts at the destinations that show that screen.
-    val shownBy = g.edgesOf("shows").groupBy({ it.target }, { it.source })
+    // Screen to screen: a navigate call starts at the destination it is made on (its content, or the screen it shows);
+    // one made outside any destination starts at the function that makes it.
+    val reach = Reach(g)
     val arrows = ArrayList<Arrow>()
     for (e in g.edges) {
         if ((e.kind != "navigates_to" && e.kind != "starts_at") || g.nodes[e.target]?.kind != "nav_destination") continue
-        val from = if (g.nodes[e.source]?.kind == "nav_destination") listOf(e.source) else shownBy[e.source] ?: listOf(e.source)
-        for (s in from) arrows.add(Arrow(s, e.target, if (e.kind == "starts_at") "==>" else "-->"))
+        for (s in reach.origins(e).ifEmpty { listOf(e.source) }) arrows.add(Arrow(s, e.target, if (e.kind == "starts_at") "==>" else "-->"))
     }
     if (arrows.isNotEmpty()) {
         out += listOf("Screen flow (a thick arrow is a start destination; a red box is a route no destination registers):", "")

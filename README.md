@@ -145,6 +145,14 @@ On each pull request the Action comments with what the change touches, and updat
 > | Room | `AppDatabase`, `ItemDao` |
 > | Dependency injection | `DataModule.bindItems`, `OfflineItemRepository` |
 > | Modules | `:app`, `:core:data`, `:core:database`, `:feature:detail-screen`, `:feature:home` |
+>
+> **How to get there** (the shortest path from a start destination, to check the screens by hand):
+>
+> | Screen | Path |
+> |---|---|
+> | `HomeScreen` | `home`, a start destination |
+
+Each path follows the navigate calls made on each destination (in its content or in the screen it shows), the actions of XML graphs and the starts of nested graphs, as in `home` → `settings` → `about`. A call made outside any destination, such as an app bar's in the function around the NavHost, can be made from anywhere, so its destination is one step from the start, with the function it is in: `home` → `search` (from `AppNav`). A screen with a deep link gets that too. `droidmap show` gives the same path for a screen or a destination.
 
 When a change removes a declaration (a destination, a binding, a DAO method), the comment lists it under **Removed**, and what still depended on it under **Affected**.
 

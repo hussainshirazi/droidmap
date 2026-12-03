@@ -117,6 +117,8 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
     private val directions = HashMap<String, HashMap<String, String>>()
     private val actionsByKey = HashMap<String, MutableSet<String>>()
     private val pendingStarts = ArrayList<Pair<String, Call>>()
+    /** Each file's destination content lambdas, with the destination each one shows. */
+    private val contents = HashMap<Source, MutableList<Pair<PsiElement, String>>>()
     private val files = code.sources.filter { !it.isTest }
 
     fun run() {
@@ -243,7 +245,7 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
                     "arguments" to stringArguments(v, call)) + common)
             stringDests[v] = nid
         }
-        registered(s, call, nid)
+        registered(s, call, nid, graph = name == "navigation")
         if (name == "navigation") pendingStarts.add(nid to call)
     }
 
@@ -263,10 +265,21 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
             p.anns.find("SerialName")?.let { a -> code.eval.eval(a.args.arg("value", 0)?.expr) as? String } ?: p.name
         }.sorted()
 
-    private fun registered(s: Source, call: Call, nid: String) {
+    /** [graph]: a nested graph, whose content is its destinations, so it shows no screen of its own. */
+    private fun registered(s: Source, call: Call, nid: String, graph: Boolean = false) {
         fnNode(call.fn)?.let { g.addEdge(it, nid, "registers", s.path, call.line) }
-        call.lambda?.let { screen(s, it, nid) }
+        call.lambda?.let {
+            contents.getOrPut(s) { ArrayList() }.add(it to nid)
+            if (!graph) screen(s, it, nid)
+        }
     }
+
+    /**
+     * The destination whose content [call] is made in (the innermost one), as in
+     * `composable(HOME) { HomeScreen(onOpen = { navController.navigate(DETAIL) }) }`: the user is on that destination when it runs.
+     */
+    private fun madeIn(s: Source, call: Call): String? =
+        contents[s]?.filter { (lambda, _) -> call.isInside(lambda) }?.minByOrNull { it.first.textLength }?.second
 
     /** The destination of a type route (`composable<Home>`, `entry<Home>`, or a NavEntry for Home). */
     private fun typedDestination(s: Source, call: Call, typeName: String, common: Map<String, Any?>): String {
@@ -502,7 +515,7 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
                 }
                 continue
             }
-            fnNode(call.fn)?.let { g.addEdge(it, nid, "navigates_to", s.path, call.line) }
+            fnNode(call.fn)?.let { g.addEdge(it, nid, "navigates_to", s.path, call.line, mapOf("from" to madeIn(s, call))) }
         }
     }
 
@@ -546,7 +559,7 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
                     else g.addUnresolved("nav_target", "${call.name}(${arg.text.take(100)})", s.path, call.line, reason ?: "unknown")
                     continue
                 }
-                fnNode(call.fn)?.let { g.addEdge(it, nid, "navigates_to", s.path, call.line, mapOf("via" to h.fn.name)) }
+                fnNode(call.fn)?.let { g.addEdge(it, nid, "navigates_to", s.path, call.line, mapOf("via" to h.fn.name, "from" to madeIn(s, call))) }
             }
             level = next
         }

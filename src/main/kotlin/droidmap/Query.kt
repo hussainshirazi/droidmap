@@ -32,13 +32,17 @@ class EdgeView(val kind: String, val node: String, val label: String, val nodeKi
     fun toMap() = linkedMapOf("kind" to kind, "node" to node, "label" to label, "node_kind" to nodeKind, "file" to file, "line" to line, "attrs" to attrs)
 }
 
-class Shown(val node: Node, val dependsOn: List<EdgeView>, val usedBy: List<EdgeView>) {
-    fun toMap() = linkedMapOf("node" to Graph.nodeMap(node), "depends_on" to dependsOn.map { it.toMap() }, "used_by" to usedBy.map { it.toMap() })
+/** A node, its edges, and for a screen or destination how to get to it from a start destination. */
+class Shown(val node: Node, val dependsOn: List<EdgeView>, val usedBy: List<EdgeView>, val path: ScreenPath? = null) {
+    fun toMap() = linkedMapOf("node" to Graph.nodeMap(node), "depends_on" to dependsOn.map { it.toMap() }, "used_by" to usedBy.map { it.toMap() },
+        "path" to path?.toMap())
 }
 
 fun show(g: Graph, id: String): Shown {
     fun view(e: Edge, other: String) = g.nodes[other].let { EdgeView(e.kind, other, it?.label ?: other, it?.kind, e.file, e.line, e.attrs) }
-    return Shown(g.nodes.getValue(id), g.outEdges(id).map { view(it, it.target) }, g.inEdges(id).map { view(it, it.source) })
+    val node = g.nodes.getValue(id)
+    val path = if (node.hasRole("screen", "nav_destination")) Reach(g).paths(listOf(id)).firstOrNull() else null
+    return Shown(node, g.outEdges(id).map { view(it, it.target) }, g.inEdges(id).map { view(it, it.source) }, path)
 }
 
 /**
@@ -173,6 +177,7 @@ fun formatShow(s: Shown, style: Style = Style.PLAIN): String {
     val also = n.roles.filter { it != n.kind }
     if (also.isNotEmpty()) attrs["also"] = also
     for ((k, v) in attrs) lines.add("  $k: ${plain(v)}")
+    s.path?.let { lines.add("  how to get there: ${it.describe(markdown = false)}") }
     for ((title, list) in listOf("Depends on" to s.dependsOn, "Used by" to s.usedBy)) {
         if (list.isEmpty()) continue
         lines.add("")

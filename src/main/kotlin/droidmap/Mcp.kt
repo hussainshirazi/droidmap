@@ -58,8 +58,9 @@ val TOOLS: List<Map<String, Any?>> = listOf(
             "files, including those only a comparison shows (a shipped Room schema or a stored enum constant changed, a Worker " +
             "renamed). Use it after editing, to see what else to update and which tests to run; use droidmap_impact before " +
             "editing. Read-only: it runs git diff and reads the source files, never runs Gradle, and changes nothing; the project " +
-            "must be in a git repository. Returns plain text in sections: Changed, Removed, Affected (grouped by kind), Tests that " +
-            "cover it, and Findings in the changed files.",
+            "must be in a git repository. Returns plain text in sections: Changed, Removed, Affected (grouped by kind), How to get " +
+            "there (each changed or affected screen's shortest navigation path from a start destination, and its deep links, " +
+            "for checking it by hand on a device), Tests that cover it, and Findings in the changed files.",
         mapOf("base" to mapOf("type" to "string", "default" to "HEAD", "description" to
             "The git ref to compare with: a branch, tag or commit, such as 'main', 'origin/main' or 'v1.2.0'. The default, " +
                 "'HEAD', compares the working tree with the last commit, so it shows the uncommitted changes. With a branch, " +
@@ -67,7 +68,8 @@ val TOOLS: List<Map<String, Any?>> = listOf(
             "depth" to DEPTH_ARG)),
     tool("droidmap_show", "Show one node",
         "Show one node of the graph: its kind, file:line and attributes (a destination's route and arguments, a database's " +
-            "version, a binding's qualifier), then the nodes it depends on directly and the nodes that use it directly, each " +
+            "version, a binding's qualifier; for a screen or destination, how to get there: its shortest navigation path from a " +
+            "start destination and its deep links), then the nodes it depends on directly and the nodes that use it directly, each " +
             "with the edge kind and file:line. Use it to look closely at one class, entity, route or module; use droidmap_impact " +
             "for everything that depends on it transitively, and droidmap_find when you do not know its name. $READ_ONLY " +
             "Returns plain text.",

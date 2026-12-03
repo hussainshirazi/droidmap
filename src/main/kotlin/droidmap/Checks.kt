@@ -226,7 +226,8 @@ private fun nav(g: Graph): List<Finding> {
     for (n in g.byKind("nav_destination")) {
         val incoming = g.inEdges(n.id)
         if (!n.attrs.bool("registered")) {
-            for (e in incoming) if (e.kind == "navigates_to" || e.kind == "starts_at") {
+            // One finding for each function that navigates there (its calls may be on different destinations).
+            for (e in incoming.distinctBy { it.source to it.kind }) if (e.kind == "navigates_to" || e.kind == "starts_at") {
                 out.add(finding(Rule.NAV_UNKNOWN_TARGET,
                     "${g.label(e.source)} navigates to ${n.label}, but no destination registers it", e.file, e.line, n.id, key = "${e.source} -> ${n.id}"))
             }

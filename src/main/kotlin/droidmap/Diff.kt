@@ -130,6 +130,8 @@ class DiffReport(
     val base: String, val files: List<String>, val read: Int, val deleted: List<String>,
     val changed: List<Node>, val affected: List<Dependent>, val modules: List<String>, val findings: List<Finding>,
     val removed: List<Node> = emptyList(), val tests: List<TestRef> = emptyList(),
+    /** How to get to the changed and affected screens, for checking them by hand. */
+    val paths: List<ScreenPath> = emptyList(),
 )
 
 /**
@@ -188,9 +190,10 @@ fun diffReport(
         g.inEdges(m).filter { it.kind == "depends_on" }.forEach { todo.addLast(it.source) }
     }
     val files = changes.files.map { it.path }.sorted()
-    return DiffReport(changes.base, files, files.count { it in read }, changes.deleted.sorted(), changed,
-        affected.values.sortedWith(compareBy({ it.depth }, { it.kind }, { it.label })), modules.map { g.label(it) },
-        findings.filter { it.file in byFile }, removed, tests)
+    val dependents = affected.values.sortedWith(compareBy({ it.depth }, { it.kind }, { it.label }))
+    val screens = (changed.map { it.id } + dependents.map { it.id }).filter { g.nodes[it]?.hasRole("screen", "nav_destination") == true }
+    return DiffReport(changes.base, files, files.count { it in read }, changes.deleted.sorted(), changed, dependents, modules.map { g.label(it) },
+        findings.filter { it.file in byFile }, removed, tests, Reach(g).paths(screens))
 }
 
 /** The diff report for [built], with the base commit's graph when the change removed code and the tests that reach the change. */
@@ -270,6 +273,15 @@ fun formatDiff(r: DiffReport, markdown: Boolean): String {
             }
         }
     }
+    if (r.paths.isNotEmpty()) {
+        out += listOf("", "${b}How to get there$b (the shortest path from a start destination, to check the screens by hand):", "")
+        if (markdown) out += listOf("| Screen | Path |", "|---|---|")
+        for (p in r.paths.take(SHOWN)) {
+            val way = p.describe(markdown)
+            out.add(if (markdown) "| `${p.screen}` | $way |" else "  ${p.screen}: $way")
+        }
+        if (r.paths.size > SHOWN) out.add(if (markdown) "| | and ${r.paths.size - SHOWN} more |" else "  and ${r.paths.size - SHOWN} more")
+    }
     // Tests from the graph (migration tests, tests that inject a class) and those whose calls reach the changed code.
     val tests = (r.changed.filter { it.kind == "test" }.map { it.label } + r.affected.filter { it.kind == "test" }.map { it.label } +
         r.tests.map { it.name }).distinct().sorted()
@@ -293,6 +305,7 @@ fun DiffReport.toMap(): Map<String, Any?> = linkedMapOf(
     "changed" to changed.map { linkedMapOf("id" to it.id, "label" to it.label, "kind" to it.kind, "file" to it.file, "line" to it.line) },
     "removed" to removed.map { linkedMapOf("id" to it.id, "label" to it.label, "kind" to it.kind, "file" to it.file, "line" to it.line) },
     "affected" to affected.map { it.toMap() }, "modules" to modules, "tests" to tests.map { it.toMap() }, "findings" to findings.map { it.toMap() },
+    "paths" to paths.map { it.toMap() },
 )
 
 /** The first line of droidmap's pull request comment, so the GitHub Action can find and update it. */

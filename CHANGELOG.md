@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- How to get to a screen, to check it by hand: pull request comments and `droidmap diff` give each changed or affected screen's shortest path from a start destination (`home` → `settings` → `about`) and its deep links, and `droidmap show` (and the MCP tool) gives it for a screen or a destination. A path follows the navigate calls made on each destination (in its content or in the screen it shows), the actions of XML graphs and the starts of nested graphs; a call made outside any destination is one step from the start.
+- A navigate call records the destination it is made on (`from` on `navigates_to` edges in graph.json), so the report's screen flow draws it from that destination rather than from the function around the NavHost.
+- A nested graph (`navigation(...) { }`) no longer counts as showing the first screen inside it: that screen belongs to the graph's own destination.
+
 ## 0.5.0 (2026-12-03)
 
 Fewer false findings, from running droidmap on nine large open-source apps (Bitwarden, Pocket Casts, Thunderbird, Wikipedia, DuckDuckGo, NewPipe, Home Assistant, Element X, Tivi): their findings went from 261 to 92, and most of the rest are real.
