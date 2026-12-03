@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-03)
 
 Fewer false findings, from running droidmap on nine large open-source apps (Bitwarden, Pocket Casts, Thunderbird, Wikipedia, DuckDuckGo, NewPipe, Home Assistant, Element X, Tivi): their findings went from 261 to 93, and most of the rest are real.
 
