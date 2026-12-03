@@ -4,9 +4,9 @@
 class Droidmap < Formula
   desc "Android-aware project graph, checks and MCP server"
   homepage "https://github.com/hussainshirazi/droidmap"
-  url "https://github.com/hussainshirazi/droidmap/releases/download/v0.4.1/droidmap.jar"
-  version "0.4.1"
-  sha256 "77e5d842245beb87fa22b4f6270018c230297d3f50d1aa94cebfcd3c7d73f914"
+  url "https://github.com/hussainshirazi/droidmap/releases/download/v0.5.0/droidmap.jar"
+  version "0.5.0"
+  sha256 "c02163e6585d98512647fde1ab18ef956da9c82752c567358cdee37902dc857a"
   license "Apache-2.0"
 
   depends_on "openjdk"
