@@ -6,6 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/hussainshirazi/droidmap)](https://github.com/hussainshirazi/droidmap/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.hussainshirazi%2Fdroidmap-6e56cf)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.hussainshirazi/droidmap)
+[![hussainshirazi/droidmap MCP server](https://glama.ai/mcp/servers/hussainshirazi/droidmap/badges/score.svg)](https://glama.ai/mcp/servers/hussainshirazi/droidmap)
 [![M8ven Score](https://m8ven.ai/badge/mcp/hussainshirazi/droidmap)](https://m8ven.ai/mcp/hussainshirazi/droidmap?s=readme)
 
 **An Android-aware map of your project, for you, your pull requests and your AI coding agent.**
