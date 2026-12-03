@@ -57,7 +57,8 @@ class SqlCall(val sql: String, val line: Int)
  * result differs from the schema Room expects; [notes], statements that never run or fail on older phones; [unknown],
  * why the migration could not be followed (then nothing else is set).
  */
-class Replayed(val crash: String?, val problems: List<String>, val notes: List<String>, val unknown: String?)
+/** [result]: the tables the migration builds, when it ran to the end. */
+internal class Replayed(val crash: String?, val problems: List<String>, val notes: List<String>, val unknown: String?, val result: SqlSchema? = null)
 
 /** SQLite's type affinity rules, which Room's own schema check follows. */
 internal fun affinity(type: String?): String {
@@ -134,7 +135,7 @@ object RoomSql {
                     "${minSdk.first} (${minSdk.second}): on older phones the statement fails (\"syntax error\")")
             }
         }
-        return Replayed(null, compare(s, after, afterFile), notes, null)
+        return Replayed(null, compare(s, after, afterFile), notes, null, s)
     }
 
     private fun quote(st: List<SqlTok>): String {

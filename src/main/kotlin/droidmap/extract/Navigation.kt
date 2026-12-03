@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
@@ -119,9 +120,21 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
     private val files = code.sources.filter { !it.isTest }
 
     fun run() {
+        val wrappers = destinationWrappers()
         for (s in files) {
-            if (!s.isKotlin || !s.importsFrom("androidx.navigation")) continue
-            for (call in s.calls) if (call.name in DEST_CALLS && !call.isNew) destination(s, call)
+            if (!s.isKotlin) continue
+            val nav = usesNavigation(s)
+            val koinEntries = s.importsFrom("org.koin.dsl.navigation3") // Koin's navigation<Key> { } is an entry
+            for (call in s.calls) {
+                if (call.isNew) continue
+                if (koinEntries && call.name == "navigation" && call.typeArgs.isNotEmpty()) {
+                    destination(s, call, "entry")
+                    continue
+                }
+                if (nav && call.name.endsWith("NavigatorDestinationBuilder")) builtDestination(s, call)
+                if (nav && call.name in DEST_CALLS) destination(s, call, call.name)
+                else if (call.typeArgs.isNotEmpty()) wrappers[call.name]?.let { destination(s, call, it) }
+            }
             if (s.importsFrom("androidx.navigation3")) handBuiltEntries(s)
         }
         xmlGraphs()
@@ -157,11 +170,50 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
 
     private fun fnNode(fn: Fn?): String? = fn?.let { nodeForFun(g, it, "function") }
 
-    private fun destination(s: Source, call: Call) {
-        val name = call.name
+    /**
+     * Project functions that register a destination for their own type parameter, such as
+     * `inline fun <reified T : NavKey> EntryProviderScope<in T>.slideUpEntry(...) { entry<T>(...) }`, by the
+     * destination call they make: `slideUpEntry<Home> { }` registers Home as `entry<Home> { }` does. Wrappers of
+     * wrappers count too.
+     */
+    private fun destinationWrappers(): Map<String, String> {
+        val out = HashMap<String, String>()
+        val inner = files.filter { it.isKotlin }.flatMap { s -> s.calls.filter { it.typeArgs.size == 1 && typeParamOfFn(it) } }
+        do {
+            var more = false
+            for (c in inner) {
+                val name = c.fn?.name ?: continue
+                if (name in out || name in DEST_CALLS) continue
+                val kind = if (c.name in DEST_CALLS && usesNavigation(c.src)) c.name else out[c.name] ?: continue
+                out[name] = kind
+                more = true
+            }
+        } while (more)
+        return out
+    }
+
+    private val nav3 by lazy { files.any { it.importsFrom("androidx.navigation3") || it.importsFrom("org.koin.dsl.navigation3") } }
+
+    /** Navigation's own API, or Wear OS's (SwipeDismissableNavHost and its composable). */
+    private fun usesNavigation(s: Source) = s.importsFrom("androidx.navigation") || s.importsFrom("androidx.wear.compose.navigation")
+
+    /** A destination built by hand, `ActivityNavigatorDestinationBuilder(navigator, Route::class, ...)`, as `activity<Route> { }` builds one. */
+    private fun builtDestination(s: Source, call: Call) {
+        val route = call.args.firstNotNullOfOrNull { (it.expr as? KtClassLiteralExpression)?.receiverExpression?.text } ?: return
+        val common = mapOf("api" to "compose", "registered" to true, "graph" to flag(false), "dialog" to flag(call.name.startsWith("Dialog")),
+            "deep_link" to flag(false))
+        registered(s, call, typedDestination(s, call, route, common))
+    }
+
+    /** The call's type argument is a type parameter of the function it is in (`entry<T>` inside `fun <T> x()`). */
+    private fun typeParamOfFn(call: Call): Boolean =
+        (call.fn?.psi as? KtNamedFunction)?.typeParameters?.any { it.name == call.typeArgs.firstOrNull()?.name } == true
+
+    private fun destination(s: Source, call: Call, name: String) {
         val api = if (name == "entry") "nav3" else "compose"
         val typeArg = call.typeArgs.firstOrNull()
         if (name == "entry" && typeArg == null) return
+        if (typeArg != null && typeParamOfFn(call)) return // a wrapper's own entry<T>: its callers name the destinations
         val nid: String
         val deepLinks = call.args.arg("deepLinks")
         val common = mapOf("api" to api, "registered" to true, "graph" to flag(name == "navigation"), "dialog" to flag(name == "dialog"),
@@ -433,11 +485,12 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
     private val helpers = ArrayList<Helper>()
 
     private fun navigateCalls(s: Source) {
-        val navFile = s.importsFrom("androidx.navigation")
+        val navFile = usesNavigation(s)
         for (call in s.calls) {
             if (call.isNew || (call.name != "navigate" && call.name != "add")) continue
             val receiver = call.receiverName
-            if (call.name == "add" && !(receiver != null && "backstack" in receiver.lowercase())) continue
+            // backStack.add(Key) navigates in Navigation 3; in a project without it, a back stack is a list of its own.
+            if (call.name == "add" && !(nav3 && receiver != null && "backstack" in receiver.lowercase())) continue
             val arg = call.args.arg("route", 0) ?: call.args.arg("key") ?: call.args.arg("resId") ?: continue
             val (nid, reason) = target(s, arg.expr)
             if (nid == null) {
@@ -507,7 +560,9 @@ class NavScan(private val p: Project, private val code: Code, private val g: Gra
             // a graph's own start is linked with the graph below.
             if (call.name != "navigation") for (a in call.args) if (a.name in START_ARGS) found.add(Start(a, call, a.psi))
             if (call.name in BACKSTACK_STARTS) call.args.arg(null, 0)?.let { found.add(Start(it, call, call.psi)) }
-            if (call.name == "NavHost") call.args.arg("startDestination", 1)?.takeIf { it.name == null }?.let { found.add(Start(it, call, call.psi)) }
+            if (call.name == "NavHost" || call.name == "SwipeDismissableNavHost") {
+                call.args.arg("startDestination", 1)?.takeIf { it.name == null }?.let { found.add(Start(it, call, call.psi)) }
+            }
         }
         for (st in found) {
             val (nid, _) = target(s, st.arg.expr)

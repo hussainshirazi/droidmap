@@ -1,9 +1,11 @@
 package droidmap.extract
 
 import droidmap.Code
+import droidmap.Field
 import droidmap.Graph
 import droidmap.Project
 import droidmap.Type
+import droidmap.WILD
 import droidmap.isTestSet
 import droidmap.sourceSetOf
 import org.w3c.dom.Element
@@ -13,6 +15,8 @@ import java.util.TreeSet
 private val COMPONENTS = setOf("activity", "activity-alias", "service", "receiver", "provider")
 private val USES_PERMISSION = setOf("uses-permission", "uses-permission-sdk-23")
 private val NAMESPACE = Regex("""\bnamespace\s*=?\s*["']([\w.]+)["']""")
+/** `namespace = APP_ID`: a constant, as buildSrc declares them. */
+private val NAMESPACE_CONSTANT = Regex("""\bnamespace\s*=\s*([A-Za-z_][\w.]*)""")
 private const val MERGED_DIR = "/build/intermediates/merged_manifests/"
 
 fun permId(name: String) = "perm::$name"
@@ -22,9 +26,14 @@ fun permId(name: String) = "perm::$name"
  * the merged manifest when a build has produced one (with the libraries that added them).
  */
 class ManifestScan(private val p: Project, private val code: Code, private val g: Graph) {
-    /** The module's android { namespace = "..." }, from its build file. */
-    private fun namespace(module: String): String? =
-        g.nodes[moduleId(module)]?.file?.let { NAMESPACE.find(p.read(it))?.groupValues?.get(1) }
+    /** The module's android { namespace = "..." }, from its build file, or the constant it names (buildSrc's `const val APP_ID = "..."`). */
+    private fun namespace(module: String): String? {
+        val text = g.nodes[moduleId(module)]?.file?.let { p.read(it) } ?: return null
+        NAMESPACE.find(text)?.let { return it.groupValues[1] }
+        val name = NAMESPACE_CONSTANT.find(text)?.groupValues?.get(1) ?: return null
+        val field = code.index.membersOf(name).filterIsInstance<Field>().singleOrNull() ?: return null
+        return (code.eval.eval(field.initializer) as? String)?.takeIf { WILD !in it }
+    }
 
     private fun permissions(root: Element): List<Element> = root.childElements().filter { it.localName in USES_PERMISSION }
 
@@ -185,9 +194,17 @@ class ManifestScan(private val p: Project, private val code: Code, private val g
         }
     }
 
-    private fun qualify(name: String, pkg: String?): String = when {
-        name.startsWith(".") && pkg != null -> pkg + name
-        '.' !in name && pkg != null -> "$pkg.$name"
-        else -> name
+    /** The class a manifest names; a nested class is written with a `$` (`.RouterActivity$FetcherService`), not a placeholder's `${`. */
+    private fun qualify(manifestName: String, pkg: String?): String {
+        val name = manifestName.replace(NESTED, ".")
+        return when {
+            name.startsWith(".") && pkg != null -> pkg + name
+            '.' !in name && pkg != null -> "$pkg.$name"
+            else -> name
+        }
+    }
+
+    private companion object {
+        val NESTED = Regex("""\$(?=[A-Za-z_])""")
     }
 }

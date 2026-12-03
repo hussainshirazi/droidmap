@@ -26,6 +26,8 @@ class HiltScan(private val code: Code, private val g: Graph) {
     private val index = code.index
     private val qualifiers = mutableSetOf("ApplicationContext", "ActivityContext")
     private val modules = HashMap<String, Type>()
+    /** Classes an @AssistedFactory makes: Dagger checks an @AssistedInject class's bindings only through one. */
+    private val madeByFactory = HashSet<String>()
 
     private fun isDiFile(s: Source) = s.importsFrom("dagger") || s.importsFrom("javax.inject") || s.importsFrom("jakarta.inject")
 
@@ -35,6 +37,7 @@ class HiltScan(private val code: Code, private val g: Graph) {
         val files = code.sources.filter(::isDiFile)
         for (s in files) for (t in s.types) {
             if (t.kind == TypeKind.ANNOTATION && t.anns.has("Qualifier")) t.name?.let { qualifiers.add(it) }
+            if (t.anns.has("AssistedFactory")) for (m in t.fns) typeDecl(m.returns, s, m.psi)?.let { madeByFactory.add(it.fq) }
         }
         for (s in files) for (t in s.types) klass(t)
         for (s in files) for (f in s.fns) provider(f)
@@ -60,6 +63,9 @@ class HiltScan(private val code: Code, private val g: Graph) {
 
     private fun scopeOf(anns: List<Ann>) = anns.firstOrNull { it.name in SCOPES }?.name
 
+    /** Dagger's key for a type: the class with its type arguments (Kotlin's nullability is not part of it). */
+    private fun bindingKey(ref: TypeRef, src: Source, scope: PsiElement?): String =
+        (typeDecl(ref, src, scope)?.fq ?: ref.name) + if (ref.args.isEmpty()) "" else ref.args.joinToString(", ", "<", ">") { bindingKey(it, src, scope) }
     // ----- classes -----
     private fun klass(t: Type) {
         val roles = ArrayList<String>()
@@ -80,6 +86,8 @@ class HiltScan(private val code: Code, private val g: Graph) {
         for (r in roles) nodeForClass(g, t, r, mapOf(
             "scope" to scopeOf(t.anns),
             "assisted" to flag(ctor?.anns?.has("AssistedInject") == true),
+            // Built by hand, never by Dagger, so its parameters need no bindings.
+            "no_factory" to flag(ctor?.anns?.has("AssistedInject") == true && t.fq !in madeByFactory),
             "assisted_factory" to flag(t.anns.has("AssistedFactory")),
             "android_entry_point" to flag(entryPoint),
             "hilt_app" to flag(t.anns.has("HiltAndroidApp")),
@@ -128,11 +136,12 @@ class HiltScan(private val code: Code, private val g: Graph) {
         val module = moduleOf(f)
         val q = qualifier(f.anns)
         val multi = f.anns.firstOrNull { it.name in MULTIBINDING }?.name
-        val returns = f.returns?.unwrapped()
-        val target = typeDecl(f.returns, s, f.psi)
+        val declared = f.returns ?: inferredReturns(index, f)
+        val returns = declared?.unwrapped()
+        val target = typeDecl(declared, s, f.psi)
         val pid = funId(fq)
         g.addNode(pid, "hilt_provider", if (module != null) "${module.name}.${f.name}" else f.name, s.path, f.line, s.module,
-            mapOf("source_set" to s.sourceSet, "end_line" to f.endLine, "style" to style, "returns" to (target?.fq ?: returns?.copy(nullable = false)?.toString()),
+            mapOf("source_set" to s.sourceSet, "end_line" to f.endLine, "style" to style, "returns" to returns?.let { bindingKey(it, s, f.psi) },
                 "qualifier" to q, "scope" to scopeOf(f.anns), "multibinding" to multi,
                 "hilt_module" to module?.fq, "test_install_in" to flag(module?.anns?.has("TestInstallIn") == true)))
         if (module != null) g.addEdge(pid, classId(module.fq), "declared_in", s.path, f.line)

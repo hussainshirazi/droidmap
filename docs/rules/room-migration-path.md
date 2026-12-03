@@ -4,7 +4,7 @@ Default: **error**. A schema version the project knows about (from an exported s
 
 ## Why it matters
 
-When the app updates and opens a database at an older version, Room looks for migrations that lead to the new version. If there is no path, Room throws `IllegalStateException: A migration from 2 to 3 was required but not found`, so every user still on version 2 crashes on launch. With `fallbackToDestructiveMigration()` they don't crash: their data is deleted instead.
+When the app updates and opens a database at an older version, Room looks for migrations that lead to the new version. If there is no path, Room throws `IllegalStateException: A migration from 2 to 3 was required but not found`, so every user still on version 2 crashes on launch. With `fallbackToDestructiveMigration()` on that database's builder they don't crash: their data is deleted instead, and the finding is a warning that says so. Versions named in `fallbackToDestructiveMigrationFrom(...)` are left out, as deleting their data is what the app asked for.
 
 ## Example
 

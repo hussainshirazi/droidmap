@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fewer false findings, from running droidmap on nine large open-source apps (Bitwarden, Pocket Casts, Thunderbird, Wikipedia, DuckDuckGo, NewPipe, Home Assistant, Element X, Tivi): their findings went from 261 to 93, and most of the rest are real.
+
+- Hilt: binding keys include type arguments (`Store<A>` and `Store<B>` are two bindings) but not Kotlin nullability (`Store<A?>` is `Store<A>`); two modules that provide the same key are a duplicate only when one app packages both (a phone app and a Wear app may each have their own); an `@AssistedInject` class that no `@AssistedFactory` makes is not checked, as Dagger does not; a `@Provides` function without a declared return type (`= db.itemDao()`) binds what its body gives.
+- Room: a destructive fallback belongs to the database whose builder calls it (`databaseBuilder<Db>()`, `Db::class.java`, `addMigrations` in another file), and a fallback in test sources is ignored. With one, a missing path is a warning that says the data is deleted; versions named in `fallbackToDestructiveMigrationFrom` are left out; `fallbackToDestructiveMigrationOnDowngrade` says what it does. Migrations made by helpers (`fun added(from, to, sql) = Migration(from, to) {...}`, `class Rebuild(from, to) : Migration(from, to)`) are followed. `room-migration-sql` replays the chain: a schema file changed after its version shipped is info, not an error on two steps.
+- Navigation: destinations declared through a project's own wrapper of `composable<T>` or `entry<T>`, Wear Compose's `SwipeDismissableNavHost`, Koin's Navigation 3 DSL, and `*NavigatorDestinationBuilder`s; `this@Routes.HOME` is read as the constant.
+- Koin: `.bind`, `.binds(arrayOf(...))` and `withOptions { bind<X>() }` after a definition, written infix or chained; a definition made by a function (`factory { systemVibrator() }`, `Counter.newInstance()` without a declared return type, `Clocks.system()`) or a nested class (`Machine.Factory()`) provides that function's type, named as its own file names it.
+- Manifest: a nested class written `.Outer$Inner`, and a `namespace` given as a constant (`namespace = APP_ID` from buildSrc).
+
 ## 0.4.1 (2026-11-18)
 
 - The MCP tools say when to use each one and which to use instead, what each returns, and that they only read the project (MCP tool annotations), and every parameter has a description.

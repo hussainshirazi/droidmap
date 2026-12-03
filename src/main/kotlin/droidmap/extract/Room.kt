@@ -8,6 +8,7 @@ import droidmap.Field
 import droidmap.Fn
 import droidmap.Git
 import droidmap.Graph
+import droidmap.Node
 import droidmap.Project
 import droidmap.Source
 import droidmap.Type
@@ -42,6 +43,9 @@ import org.jetbrains.kotlin.psi.KtTryExpression
 
 private val SQL_TABLE = Regex("""\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+[`"\[]?(\w+)""", RegexOption.IGNORE_CASE)
 private val WRITE_ANNS = listOf("Insert", "Update", "Delete", "Upsert")
+/** The database a builder is for: its type argument, or the class passed to it. */
+private val BUILDER_TYPE_ARG = Regex("""atabaseBuilder\s*<\s*([\w.]+)\s*>""")
+private val BUILDER_CLASS_ARG = Regex("""atabaseBuilder\s*\([^,]*,\s*(?:\w+\s*=\s*)?([\w.]+?)(?:::class(?:\.java)?|\.class)""")
 private val FALLBACKS = setOf("fallbackToDestructiveMigration", "fallbackToDestructiveMigrationFrom", "fallbackToDestructiveMigrationOnDowngrade")
 private val COLLECTIONS = setOf("List", "Collection", "Set", "Iterable", "Array")
 private val REPLACE = Regex("\\bREPLACE\\b")
@@ -90,11 +94,15 @@ class RoomScan(private val p: Project, private val code: Code, private val g: Gr
         }
         for (t in dbs.values) database(t)
         for (t in daos.values) dao(t)
+        addedMigrations(files)
+        migrationFactories(files)
         for (s in files) {
             manualMigrations(s)
             for (call in s.calls) {
-                if (call.name !in FALLBACKS) continue
-                g.addMeta("room_destructive_fallback", linkedMapOf("file" to s.path, "line" to call.line, "call" to call.name, "module" to s.module))
+                if (call.name !in FALLBACKS || s.isTest) continue // a test's database is made to be thrown away
+                val from = if (call.name == "fallbackToDestructiveMigrationFrom") call.args.mapNotNull { eval.evalInt(it.expr) } else null
+                g.addMeta("room_destructive_fallback", linkedMapOf("file" to s.path, "line" to call.line, "call" to call.name, "module" to s.module,
+                    "db" to builtDatabase(s, call), "from_versions" to from))
             }
         }
         countReferences()
@@ -212,11 +220,38 @@ class RoomScan(private val p: Project, private val code: Code, private val g: Gr
      */
     private fun dbFor(s: Source, owner: String): String? {
         dbs.keys.firstOrNull { owner.startsWith("$it.") }?.let { return it }
+        addedTo[owner.substringAfterLast('.')]?.let { return it }
         val same = dbs.filter { it.value.src.module == s.module }.keys
         if (same.size == 1) return same.first()
         val pkg = dbs.filter { it.value.src.pkg == s.pkg }.keys
         if (pkg.size == 1) return pkg.first()
         return if (dbs.size == 1) dbs.keys.first() else null
+    }
+
+    /** Migrations passed to a database's builder, by name: `addMigrations(M1, M2(x))` on `Room.databaseBuilder<Db>(...)`. */
+    private val addedTo = HashMap<String, String?>() // null: added to two databases
+
+    private fun addedMigrations(files: List<Source>) {
+        for (s in files) for (call in s.calls) {
+            if (call.name != "addMigrations") continue
+            val db = builtDatabase(s, call) ?: continue
+            for (a in call.args) {
+                val name = a.text.removePrefix("*").substringBefore('(').substringAfterLast('.').trim()
+                if (name.isEmpty() || !name.all { it.isLetterOrDigit() || it == '_' }) continue
+                addedTo[name] = if (name in addedTo && addedTo[name] != db) null else db
+            }
+        }
+    }
+
+    /**
+     * The database a builder call chain is for: `Room.databaseBuilder<AppDatabase>(...)`, or the `AppDatabase::class.java`
+     * (Java: `AppDatabase.class`) passed to it; else the project's only database. Null when it can't be told.
+     */
+    private fun builtDatabase(s: Source, call: Call): String? {
+        val chain = call.receiver ?: ""
+        val name = (BUILDER_TYPE_ARG.find(chain) ?: BUILDER_CLASS_ARG.find(chain))?.groupValues?.get(1)
+        if (name != null) index.resolveType(name, s, call.psi)?.fq?.takeIf { it in dbs }?.let { return it }
+        return dbs.keys.singleOrNull()
     }
 
     /**
@@ -226,11 +261,46 @@ class RoomScan(private val p: Project, private val code: Code, private val g: Gr
      */
     private class Found(val args: List<Arg>, val at: PsiElement, val named: Decl?, val type: Type? = null, val call: Call? = null)
 
+    /** A function or class that makes a Migration from two of its parameters, at [from] and [to]. */
+    private class Factory(val params: List<String?>, val from: Int, val to: Int)
+    private val factories = HashMap<String, Factory>()
+    private val factoryOwn = HashSet<PsiElement>() // the Migration(from, to) inside a factory: its callers give the versions
+
+    /**
+     * Functions and classes that build a Migration from their parameters, by name: `fun addMigration(from: Int, to: Int, ...) =
+     * object : Migration(from, to) { ... }` or `class Step(from: Int, to: Int) : Migration(from, to)`. A call with constants,
+     * `val M = addMigration(45, 46) { ... }`, is a migration.
+     */
+    private fun migrationFactories(files: List<Source>) {
+        fun add(name: String?, params: List<String?>, args: List<Arg>, at: PsiElement) {
+            val fromText = args.arg("startVersion", 0)?.text?.trim() ?: return
+            val toText = args.arg("endVersion", 1)?.text?.trim() ?: return
+            val from = params.indexOf(fromText)
+            val to = params.indexOf(toText)
+            if (name == null || from < 0 || to < 0) return
+            factories[name] = Factory(params, from, to)
+            factoryOwn.add(at)
+        }
+        for (s in files) {
+            for (t in s.types) for (sup in t.supers) if (sup.args != null && sup.type.simple == "Migration")
+                add(t.name, t.ctors.firstOrNull()?.params?.map { it.name } ?: emptyList(), sup.args, sup.psi)
+            for (call in s.calls) if (call.name == "Migration") call.fn?.let { add(it.name, it.params.map { p -> p.name }, call.args, call.psi) }
+        }
+    }
+
     private fun manualMigrations(s: Source) {
         val found = ArrayList<Found>()
-        for (t in s.types) for (sup in t.supers) if (sup.args != null && sup.type.simple == "Migration") found.add(Found(sup.args, sup.psi, t, type = t))
+        for (t in s.types) for (sup in t.supers) {
+            if (sup.args != null && sup.type.simple == "Migration" && sup.psi !in factoryOwn) found.add(Found(sup.args, sup.psi, t, type = t))
+        }
         for (call in s.calls) {
-            if (call.name != "Migration" || (call.receiverName != null && call.receiverName != "migration")) continue
+            val factory = factories[call.name]
+            if (factory != null) {
+                val args = listOf(factory.from, factory.to).map { i -> call.args.arg(factory.params[i], i)?.let { Arg(null, it.expr, it.psi) } }
+                if (args.all { it != null }) found.add(Found(args.filterNotNull(), call.psi, call.assignedTo, call = call))
+                continue
+            }
+            if (call.name != "Migration" || call.psi in factoryOwn || (call.receiverName != null && call.receiverName != "migration")) continue
             found.add(Found(call.args, call.psi, call.assignedTo, call = call))
         }
         for (f in found) {
@@ -367,6 +437,7 @@ class RoomScan(private val p: Project, private val code: Code, private val g: Gr
      */
     private fun migrationSql() {
         if (bodies.isEmpty()) return
+        val steps = LinkedHashMap<Triple<String, Int, Int>, Step>()
         val minSdk = if (code.sources.any { s -> OWN_SQLITE.any { it in s.text } }) null else minSdk(p)
         val parsed = HashMap<Pair<String, Int>, Any>()
         fun schema(db: String, v: Int): SqlSchema? = parsed.getOrPut(db to v) {
@@ -391,10 +462,67 @@ class RoomScan(private val p: Project, private val code: Code, private val g: Gr
                 g.addUnresolved("room_migration_sql", node.label, b.s.path, node.line, r.unknown)
                 continue
             }
+            steps[Triple(db, from, to)] = Step(node, calls, after, afterFile, r)
+        }
+        fromShippedTables(steps, minSdk)
+        for (st in steps.values) {
+            val node = st.node
+            val r = st.replayed
             node.attrs["sql_checked"] = true
             r.crash?.let { node.attrs["sql_crash"] = it }
             if (r.problems.isNotEmpty()) node.attrs["sql_problems"] = r.problems
-            if (r.notes.isNotEmpty()) node.attrs["sql_notes"] = r.notes
+            if (st.notes.isNotEmpty()) node.attrs["sql_notes"] = st.notes
+            if (st.info.isNotEmpty()) node.attrs["sql_info"] = st.info
+        }
+    }
+
+    private class Step(val node: Node, val calls: List<SqlCall>, val after: SqlSchema, val afterFile: String, var replayed: Replayed) {
+        val notes = ArrayList(replayed.notes)
+        val info = ArrayList<String>()
+        val to: Int get() = node.attrs.int("to_version")!!
+    }
+
+    /**
+     * Room checks the tables once, after the last migration of the chain to the current version, not after each one. So
+     * a migration that builds other tables than its version's schema file says does no harm when the migrations after
+     * it, run on what it built, end at the current version's tables: the file was most likely changed after that
+     * version shipped (regenerated without a version bump). Then the migration's problems become information, and the
+     * next migration, which fails or differs only when started from that file, is replayed on what was built instead.
+     */
+    private fun fromShippedTables(steps: Map<Triple<String, Int, Int>, Step>, minSdk: Pair<Int, String>?) {
+        val byFrom = steps.entries.associate { (k, v) -> (k.first to k.second) to v }
+        // Run on [start], the tables of [version], do the next migrations come back to a schema file's tables? From
+        // there on, the users are where the file says, and the migrations after it are checked on their own.
+        fun rejoins(db: String, start: SqlSchema, version: Int): Boolean {
+            var s = start
+            var v = version
+            while (true) {
+                val st = byFrom[db to v] ?: return false
+                val r = RoomSql.replay(s, st.after, st.calls, st.afterFile, minSdk)
+                if (r.unknown != null || r.crash != null) return false
+                if (r.problems.isEmpty()) return true
+                s = r.result ?: return false
+                v = st.to
+            }
+        }
+        val built = HashMap<Step, SqlSchema>()
+        for ((key, st) in steps) {
+            val r = st.replayed
+            if (r.crash != null || r.problems.isEmpty()) continue
+            val out = r.result ?: continue
+            if (!rejoins(key.first, out, st.to)) continue
+            val file = st.afterFile
+            st.info.add("it builds other tables than $file says (${r.problems.joinToString("; ")}), but the next migrations, run on " +
+                "what it builds, give their versions' tables, and Room checks the tables only at the end: $file was probably " +
+                "changed after version ${st.to} shipped")
+            st.replayed = Replayed(null, emptyList(), r.notes, null, out)
+            built[st] = out
+        }
+        for ((key, st) in steps) {
+            if (st.replayed.crash == null && st.replayed.problems.isEmpty()) continue
+            val prev = byFrom.entries.firstOrNull { (k, v) -> k.first == key.first && v.to == key.second && v in built }?.value ?: continue
+            val again = RoomSql.replay(built.getValue(prev), st.after, st.calls, st.afterFile, minSdk)
+            if (again.unknown == null && again.crash == null && again.problems.isEmpty()) st.replayed = again
         }
     }
 

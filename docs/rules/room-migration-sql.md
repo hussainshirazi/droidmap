@@ -9,6 +9,8 @@ droidmap takes the tables of the version the migration starts from (`<from>.json
 - an `execSQL` with several statements: Android runs only the first, and ignores the rest;
 - `ALTER TABLE ... RENAME COLUMN` (SQLite 3.25, Android 11) or `DROP COLUMN` (SQLite 3.35, Android 14) when the project's `minSdk` is lower and the app does not bring its own SQLite.
 
+When a migration does not give the tables of its version's schema file, but the next migrations, run on what it built, give theirs, the schema file was most likely changed after that version shipped (exported again from newer code). Room checks the tables only at the end of the chain, so users are fine: this is reported as **info**, and the next migration is checked on what this one built.
+
 It follows SQL written as constants (string templates of constants and `trimIndent()` included). A migration whose SQL is built at runtime, runs only in some cases (in a condition, loop, `catch` or lambda), or calls other code that gets the database is not checked; `droidmap build` lists why under unresolved items (`room_migration_sql`). Statements that only change rows (`INSERT`, `UPDATE`, `DELETE`) may be anywhere.
 
 ## Why it matters

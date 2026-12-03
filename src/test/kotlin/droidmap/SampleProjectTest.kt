@@ -208,7 +208,7 @@ class SampleProjectTest {
         assertEquals("2025-06-18", lines[0]["result"]!!.jsonObject["protocolVersion"]!!.jsonPrimitive.content) // unknown -> default
         assertEquals(-32700, lines[1]["error"]!!.jsonObject["code"]!!.jsonPrimitive.content.toInt())
         val text = lines[2]["result"]!!.jsonObject["content"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
-        assertTrue("room-migration-path" in text)
+        assertTrue("nav-unknown-target" in text && "room-migration-path" !in text, text) // errors only: the sample's missing path is a warning, its fallback deletes the data
         assertNotNull(lines[2]["id"])
     }
 }

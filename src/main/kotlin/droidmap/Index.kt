@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
 import java.util.IdentityHashMap
 
 /** Marks an unknown part of an evaluated string (a template or call we could not resolve). */
@@ -198,7 +199,9 @@ class Evaluator(private val index: Index) {
         is KtPrefixExpression -> if (e.operationToken == KtTokens.MINUS) (eval(e.baseExpression, depth + 1) as? Long)?.let { -it } else null
         is KtBinaryExpression -> if (e.operationToken == KtTokens.PLUS) plus(eval(e.left, depth + 1), eval(e.right, depth + 1)) else null
         is KtNameReferenceExpression -> valueOf(e.getReferencedName(), e, depth)
-        is KtDotQualifiedExpression -> trimmed(e, depth) ?: kotlinChain(e)?.let { chain ->
+        // this.ROUTE or this@Screen.ROUTE: the member, as a plain name inside that class finds it.
+        is KtDotQualifiedExpression -> (e.selectorExpression as? KtNameReferenceExpression)?.takeIf { e.receiverExpression is KtThisExpression }
+            ?.let { valueOf(it.getReferencedName(), e, depth) } ?: trimmed(e, depth) ?: kotlinChain(e)?.let { chain ->
             if (e.selectorExpression is KtCallExpression) call(chain, e, depth) else valueOf(chain, e, depth)
         }
         is KtCallExpression -> (e.calleeExpression as? KtNameReferenceExpression)?.let { call(it.getReferencedName(), e, depth) }

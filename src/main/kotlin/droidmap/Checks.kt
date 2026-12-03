@@ -94,6 +94,7 @@ private fun room(g: Graph): List<Finding> {
     val out = ArrayList<Finding>()
     val migrations = g.byKind("room_migration").groupBy { it.attrs.str("db") }
     val schemas = g.byKind("room_schema").groupBy({ it.attrs.str("db") }, { it.attrs.int("version")!! }).mapValues { it.value.toSet() }
+    val fallbacks = g.meta.maps("room_destructive_fallback").groupBy { it.str("db") }
     for (db in g.byKind("room_database")) {
         val fq = db.id.substringAfter("::")
         val version = db.attrs.int("version") ?: continue
@@ -106,11 +107,23 @@ private fun room(g: Graph): List<Finding> {
             while (todo.isNotEmpty()) for (y in adj[todo.removeLast()] ?: emptyList()) if (seen.add(y)) todo.addLast(y)
             version !in seen
         }
-        if (stuck.isNotEmpty()) {
+        // A destructive fallback on this database's builder deletes those users' data instead of crashing: still a
+        // finding, as a warning. Versions it names (fallbackToDestructiveMigrationFrom) are dropped on purpose.
+        val own = fallbacks[fq].orEmpty()
+        val dropped = own.flatMap { it.ints("from_versions") }.toSet()
+        val gaps = stuck.filter { it !in dropped }
+        if (gaps.isNotEmpty()) {
+            val deletes = own.firstOrNull { it.str("call") == "fallbackToDestructiveMigration" }
+            val them = if (gaps.size > 1) "those versions" else "it"
+            val what = when {
+                deletes != null -> "fallbackToDestructiveMigration() (${deletes.str("file")?.substringAfterLast('/')}:${deletes.int("line")}) " +
+                    "deletes the database of users on $them when they update"
+                fallbacks[null].isNullOrEmpty() -> "users on $them hit IllegalStateException"
+                else -> "users on $them hit IllegalStateException (or lose their data, if one of the destructive fallbacks is this database's)"
+            }
             out.add(finding(Rule.ROOM_MIGRATION_PATH,
-                "${db.label} is at version $version but there is no migration path from ${plural(stuck.size, "version")} " +
-                    "${stuck.joinToString(", ")}: users on ${if (stuck.size > 1) "those versions" else "it"} hit " +
-                    "IllegalStateException (or lose data with a destructive fallback)", db.file, db.line, db.id))
+                "${db.label} is at version $version but there is no migration path from ${plural(gaps.size, "version")} " +
+                    "${gaps.joinToString(", ")}: $what", db.file, db.line, db.id).also { if (deletes != null) it.severity = "warning" })
         }
         if (db.attrs["export_schema"] != false) {
             val have = schemas[fq] ?: emptySet()
@@ -162,8 +175,15 @@ private fun room(g: Graph): List<Finding> {
                 "a migration instead. If it has not shipped, this is expected.", s.file, null, s.id))
     }
     for (fb in g.meta.maps("room_destructive_fallback")) {
-        out.add(finding(Rule.ROOM_DESTRUCTIVE_FALLBACK,
-            "${fb.str("call")}() deletes the user's database whenever a migration is missing", fb.str("file"), fb.int("line"), key = fb.str("call")))
+        val call = fb.str("call")
+        val from = fb.ints("from_versions")
+        val what = when {
+            call == "fallbackToDestructiveMigrationOnDowngrade" -> "deletes the user's database when an older version of the app is installed over a newer one"
+            call == "fallbackToDestructiveMigrationFrom" && from.isNotEmpty() ->
+                "deletes the user's database when they update from ${plural(from.size, "version")} ${from.sorted().joinToString(", ")}"
+            else -> "deletes the user's database whenever a migration is missing"
+        }
+        out.add(finding(Rule.ROOM_DESTRUCTIVE_FALLBACK, "$call() $what", fb.str("file"), fb.int("line"), key = call))
     }
     for (e in g.edgesOf("writes")) for (r in e.attrs.maps("replace")) {
         out.add(finding(Rule.ROOM_INSERT_REPLACE,
@@ -178,7 +198,13 @@ private fun migrationSql(n: Node): Finding? {
     val crash = n.attrs.str("sql_crash")
     val problems = n.attrs.strings("sql_problems")
     val notes = n.attrs.strings("sql_notes")
-    if (crash == null && problems.isEmpty() && notes.isEmpty()) return null
+    val info = n.attrs.strings("sql_info")
+    if (crash == null && problems.isEmpty() && notes.isEmpty()) {
+        // Nothing that crashes: what it found is for the record.
+        if (info.isEmpty()) return null
+        return finding(Rule.ROOM_MIGRATION_SQL, "${n.attrs.str("name") ?: n.label} (${n.attrs.int("from_version")}->${n.attrs.int("to_version")}): " +
+            info.joinToString("; "), n.file, n.line, n.id).also { it.severity = "info" }
+    }
     val name = n.attrs.str("name") ?: n.label
     val from = n.attrs.int("from_version")
     val to = n.attrs.int("to_version")
@@ -283,6 +309,7 @@ private fun di(g: Graph): List<Finding> {
         if ((e.kind != "injects" && e.kind != "requires") || e.attrs.bool("constructs")) continue // a Koin definition makes what it constructs
         val t = g.nodes[e.target] ?: continue
         if (t.file == null) continue // not a project class
+        if (g.nodes[e.source]?.attrs?.bool("no_factory") == true) continue // an @AssistedInject class built by hand
         if (t.roles.any { it in setOf("injectable", "viewmodel", "hilt_module") } || t.attrs.bool("assisted_factory")) continue
         if (g.outEdges(t.id).any { it.kind == "bound_by" }) continue
         val u = unscanned[t.id.removePrefix("class::")]
@@ -310,11 +337,15 @@ private fun di(g: Graph): List<Finding> {
         val returns = a.str("returns") ?: continue
         groups.getOrPut(returns to a.str("qualifier")) { ArrayList() }.add(n)
     }
+    val apps = appsPackaging(g)
     for ((key, ns) in groups) {
         if (ns.size < 2) continue
-        val sets = ns.groupBy { it.attrs.str("source_set") ?: "main" }
-        val clash = sets.values.filter { it.size > 1 }.toMutableList()
-        if ("main" in sets && sets.size > 1) clash.add(ns)
+        val clash = LinkedHashSet<List<Node>>()
+        for (together in packagedTogether(ns, apps)) {
+            val sets = together.groupBy { it.attrs.str("source_set") ?: "main" }
+            clash.addAll(sets.values.filter { it.size > 1 })
+            if ("main" in sets && sets.size > 1) clash.add(together)
+        }
         for (c in clash) {
             out.add(finding(Rule.HILT_DUPLICATE_BINDING,
                 "${key.first}${key.second?.let { " @$it" } ?: ""} is bound more than once: ${c.map { it.label }.sorted().joinToString(", ")}",
@@ -325,6 +356,44 @@ private fun di(g: Graph): List<Finding> {
 }
 
 private fun appCode(n: Node) = !isTestSet(n.attrs.str("source_set"))
+
+/** A module that builds an app: it applies the Android application plugin, or a convention plugin named for it. */
+internal fun isAppModule(m: Node) = m.kind == "module" && m.attrs.strings("plugins").any { "application" in it }
+
+/** A dependency that puts the module's code in the app: not a test, compile-only, annotation-processor or tooling one. */
+private fun packages(e: Edge): Boolean {
+    if (e.attrs.bool("test")) return false
+    val c = e.attrs.str("configuration")?.lowercase() ?: return true
+    return c.endsWith("implementation") || c.endsWith("api") || c.endsWith("runtimeonly")
+}
+
+/** For each module path, the app modules whose build includes it. A module no app includes is not in the map. */
+internal fun appsPackaging(g: Graph): Map<String, Set<String>> {
+    val out = HashMap<String, MutableSet<String>>()
+    for (app in g.byKind("module").filter(::isAppModule)) {
+        val seen = HashSet<String>()
+        val todo = ArrayDeque(listOf(app.id))
+        while (todo.isNotEmpty()) {
+            val id = todo.removeFirst()
+            if (!seen.add(id)) continue
+            val m = g.nodes[id] ?: continue
+            out.getOrPut(m.label) { HashSet() }.add(app.label)
+            for (e in g.outEdges(id)) if (e.kind == "depends_on" && packages(e)) todo.add(e.target)
+        }
+    }
+    return out
+}
+
+/**
+ * The groups of [ns] that can end up in one app, largest first and none inside another: one per app that
+ * includes them, those in modules no app includes counting for every app; all of them when there is no app.
+ */
+internal fun packagedTogether(ns: List<Node>, apps: Map<String, Set<String>>): List<List<Node>> {
+    val all = apps.values.flatten().toSortedSet()
+    val groups = all.map { app -> ns.filter { n -> apps[n.module]?.contains(app) != false } }.ifEmpty { listOf(ns) }
+        .distinct().sortedByDescending { it.size }
+    return groups.filterIndexed { i, gr -> groups.take(i).none { it.containsAll(gr) } }
+}
 
 /** Hilt needs its @HiltAndroidApp class (or a subclass) to be the Application the manifest names, or every @AndroidEntryPoint crashes. */
 private fun hiltApp(g: Graph): List<Finding> {
@@ -338,7 +407,7 @@ private fun hiltApp(g: Graph): List<Finding> {
         else "${entryPoints[0].label} and ${entryPoints.size - 1} other @AndroidEntryPoint classes fail with IllegalStateException when Android creates them"
     if (apps.isEmpty()) {
         // Only for an app: a library's entry points get their Application from the app that uses the library.
-        val isApp = declared.isNotEmpty() || g.byKind("module").any { m -> m.attrs.strings("plugins").any { "application" in it } }
+        val isApp = declared.isNotEmpty() || g.byKind("module").any(::isAppModule)
         if (!isApp) return emptyList()
         return listOf(finding(Rule.HILT_APP_NOT_REGISTERED,
             "No Application class is annotated @HiltAndroidApp, so $crash: annotate the Application and name it in the manifest's <application android:name>",

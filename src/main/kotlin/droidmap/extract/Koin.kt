@@ -13,11 +13,14 @@ import droidmap.classRefs
 import droidmap.find
 import droidmap.has
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import java.util.IdentityHashMap
 
 private val MODULE_CALLS = setOf("module", "lazyModule")
@@ -29,6 +32,7 @@ private val NOT_INJECTED = setOf("InjectedParam", "Property", "Provided")
 
 private fun injected(p: Param) = p.anns.none { it.name in NOT_INJECTED }
 private val USES = setOf("get", "inject", "koinInject")
+private val BINDS = setOf("bind", "binds")
 private val STRING = Regex(""""([\w.]*)"""")
 
 fun koinModuleId(key: String) = "koin.module::$key"
@@ -71,9 +75,8 @@ class KoinScan(private val p: Project, private val code: Code, private val g: Gr
 
     private fun classNode(t: Type) = classId(t.fq).takeIf { it in g.nodes } ?: nodeForClass(g, t, "class")
 
-    /** `X(...)` where X is a project class: the class it constructs. */
-    private fun constructed(c: Call): Type? =
-        if (c.receiver == null && c.name.first().isUpperCase()) index.resolveType(c.name, c.src, c.psi) else null
+    /** `X(...)` or `Outer.X(...)` where X is a project class: the class it constructs. */
+    private fun constructed(c: Call): Type? = constructedType(index, c.name, c.receiver, c.src, c.psi)
 
     private fun definition(s: Source, d: Call, module: Call?, calls: Map<PsiElement, Call>) {
         val style = d.name.removeSuffix("Of")
@@ -149,10 +152,13 @@ class KoinScan(private val p: Project, private val code: Code, private val g: Gr
         val qualified = last as? KtDotQualifiedExpression
         val callee = calls[qualified?.selectorExpression ?: last]
         if (callee != null) {
-            // get<AppDatabase>().itemDao(): the function is looked up on the type get() returns.
-            val on = qualified?.receiverExpression?.let { calls[it] }?.takeIf { it.name == "get" }?.typeArgs?.firstOrNull()?.let { type(it, s, last) }
+            // get<AppDatabase>().itemDao(): the function is looked up on the type get() returns; Api.create(get()) on the type named.
+            val receiver = qualified?.receiverExpression
+            val on = receiver?.let { calls[it] }?.takeIf { it.name == "get" }?.typeArgs?.firstOrNull()?.let { type(it, s, last) }
+                ?: (receiver as? KtNameReferenceExpression)?.let { index.resolveType(it.getReferencedName(), s, last) }
             val fn = (if (on != null) index.resolveMember("${on.fq}.${callee.name}", s, last) else index.resolveMember(callee.name, s, last)) as? Fn
-            type(fn?.returns, s, last)?.let { return it }
+            // Its return type, as its own file names it; `fun newInstance() = Counter()` says it in its body.
+            if (fn != null) type(fn.returns ?: inferredReturns(index, fn), fn.src, fn.psi)?.let { return it }
         }
         return classRefs(last).firstNotNullOfOrNull { (name, at) -> index.resolveType(name, s, at) }
     }
@@ -164,15 +170,36 @@ class KoinScan(private val p: Project, private val code: Code, private val g: Gr
             c.typeArgs.firstOrNull()?.let { t -> type(t, s, c.psi)?.let { out.add(it) } }
             for ((name, at) in c.args.flatMap { classRefs(it.psi) }) index.resolveType(name, s, at)?.let { out.add(it) }
         }
+        // After it: infix `bind X::class`, or chained `.bind(X::class)`, `.binds(arrayOf(X::class, Y::class))`,
+        // `.bind<X>()` and `.withOptions { bind<X>() }`.
         var e: PsiElement = d.psi
         while (true) {
-            val b = e.parent as? KtBinaryExpression ?: break
-            if (b.left != e || b.operationReference.getReferencedName() !in setOf("bind", "binds")) break
-            for ((name, at) in classRefs(b.right)) index.resolveType(name, s, at)?.let { out.add(it) }
-            e = b
+            val p = e.parent
+            val infix = (p as? KtBinaryExpression)?.takeIf { it.left == e }?.operationReference?.getReferencedName()
+            if (infix in BINDS) {
+                for ((name, at) in classRefs((p as KtBinaryExpression).right)) index.resolveType(name, s, at)?.let { out.add(it) }
+            } else if (infix == "withOptions") {
+                (p as KtBinaryExpression).right?.let { bindCallsIn(s, it, out) }
+            } else if (p is KtDotQualifiedExpression && p.receiverExpression == e) {
+                val sel = p.selectorExpression as? KtCallExpression ?: break
+                if (calleeName(sel) !in BINDS && calleeName(sel) != "withOptions") break
+                bindCallsIn(s, sel, out)
+            } else break
+            e = p
         }
         return out
     }
+
+    /** The types the `bind<X>()`, `bind(X::class)` and `binds(arrayOf(...))` calls in [el], itself included, name. */
+    private fun bindCallsIn(s: Source, el: PsiElement, out: MutableList<Type>) {
+        for (c in PsiTreeUtil.findChildrenOfType(el, KtCallExpression::class.java) + listOfNotNull(el as? KtCallExpression)) {
+            if (calleeName(c) !in BINDS) continue
+            for (ta in c.typeArguments) ta.typeReference?.text?.substringBefore('<')?.let { index.resolveType(it, s, c)?.let(out::add) }
+            for ((name, at) in classRefs(c.valueArgumentList ?: continue)) index.resolveType(name, s, at)?.let { out.add(it) }
+        }
+    }
+
+    private fun calleeName(c: KtCallExpression) = (c.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
 
     /**
      * With Koin Annotations, an annotated class is a definition only in a package that a module's
