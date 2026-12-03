@@ -106,8 +106,8 @@ class SampleProjectTest {
             "room-migration-path" to 1, "room-schema-missing" to 1, "room-migration-untested" to 1, "room-migration-unused" to 1,
             "room-destructive-fallback" to 1, "room-insert-replace" to 1, "nav-unknown-target" to 2, "nav-unreachable" to 2,
             "hilt-missing-binding" to 1, "hilt-duplicate-binding" to 1, "gradle-unknown-project" to 1,
-            "gradle-forbidden-dependency" to 1, "manifest-permission" to 1,
-        ), by.mapValues { it.value.size }.toSortedMap())
+            "gradle-forbidden-dependency" to 1, "manifest-permission" to 1, "di-unused-binding" to 2, "room-dao-method-unused" to 2,
+        ).toSortedMap(), by.mapValues { it.value.size }.toSortedMap())
         assertTrue("1, 2, 3, 4" in by.getValue("room-migration-path")[0].message)
         assertTrue("3, 5" in by.getValue("room-schema-missing")[0].message)
         assertTrue("2->3, 3->4" in by.getValue("room-migration-untested")[0].message)
@@ -115,6 +115,9 @@ class SampleProjectTest {
         assertEquals(listOf("nav.dest::@id/unusedFragment", "nav.dest::orphan"), by.getValue("nav-unreachable").mapNotNull { it.node }.sorted())
         assertTrue("TagRepository" in by.getValue("hilt-missing-binding")[0].message)
         assertTrue("Clock" in by.getValue("hilt-duplicate-binding")[0].message)
+        // Both of the duplicate Clocks are unused too; nothing calls two of ItemDao's methods.
+        assertEquals(listOf("DatabaseModule.clock", "DatabaseModule.otherClock"), by.getValue("di-unused-binding").map { it.message.substringBefore(' ') }.sorted())
+        assertEquals(listOf("ItemDao.insert()", "ItemDao.item()"), by.getValue("room-dao-method-unused").map { it.message.substringBefore(' ') }.sorted())
         assertTrue("CAMERA" in by.getValue("manifest-permission")[0].message)
         assertEquals("error", by.getValue("room-insert-replace")[0].severity) // raised by .droidmap.toml
     }

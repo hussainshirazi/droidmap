@@ -23,7 +23,7 @@ java -jar build/libs/droidmap.jar check path/to/an/android/project
 The code lives in `src/main/kotlin/droidmap`:
 
 - `KotlinReader` and `JavaReader` read each file into one language-neutral model (`Model.kt`).
-- The extractors in `extract/` (Gradle, Room, Navigation, Hilt, Koin, WorkManager, the manifest, R8 and Gson) turn the model into the graph.
+- The extractors in `extract/` (Gradle, Room, Navigation, Hilt, Metro, Koin, WorkManager, the manifest, R8 and Gson) turn the model into the graph.
 - The rules are in `Checks.kt`, with a page each in `docs/rules/` (shown by `droidmap explain` and in SARIF).
 - Queries are in `Query.kt`, `diff` in `Diff.kt`, the call index for tests in `Calls.kt`, the report in `Report.kt` and the MCP server in `Mcp.kt`.
 - `gradle-plugin/` is the Gradle plugin (Java, so it runs on Gradle 8 and 9), `plugin/` the Claude Code plugin.

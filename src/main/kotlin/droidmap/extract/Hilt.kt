@@ -18,13 +18,12 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 
 private val SCOPES = setOf("Singleton", "ActivityScoped", "ViewModelScoped", "ActivityRetainedScoped", "FragmentScoped",
     "ServiceScoped", "ViewScoped", "Reusable")
-private val MULTIBINDING = setOf("IntoSet", "IntoMap", "ElementsIntoSet")
 private val COMPONENT = Regex("\\b(\\w+Component)\\b")
 
 /** Hilt / Dagger: ViewModels, @Inject, modules with @Provides/@Binds, qualifiers, entry points. */
 class HiltScan(private val code: Code, private val g: Graph) {
     private val index = code.index
-    private val qualifiers = mutableSetOf("ApplicationContext", "ActivityContext")
+    private val qualifiers = qualifierNames(code)
     private val modules = HashMap<String, Type>()
     /** Classes an @AssistedFactory makes: Dagger checks an @AssistedInject class's bindings only through one. */
     private val madeByFactory = HashSet<String>()
@@ -36,7 +35,6 @@ class HiltScan(private val code: Code, private val g: Graph) {
         if (code.sources.none { !it.isTest && it.importsFrom("dagger") }) return
         val files = code.sources.filter(::isDiFile)
         for (s in files) for (t in s.types) {
-            if (t.kind == TypeKind.ANNOTATION && t.anns.has("Qualifier")) t.name?.let { qualifiers.add(it) }
             if (t.anns.has("AssistedFactory")) for (m in t.fns) typeDecl(m.returns, s, m.psi)?.let { madeByFactory.add(it.fq) }
         }
         for (s in files) for (t in s.types) klass(t)
@@ -44,31 +42,13 @@ class HiltScan(private val code: Code, private val g: Graph) {
     }
 
     // ----- helpers -----
-    private fun qualifier(anns: List<Ann>): String? {
-        for (a in anns) {
-            if (a.name in qualifiers) {
-                val args = a.text?.filterNot { it.isWhitespace() }
-                return if (args != null) "${a.name}$args" else a.name
-            }
-            if (a.name == "Named") {
-                val v = code.eval.eval(a.args.firstOrNull()?.expr)
-                return if (v is String) "Named($v)" else "Named(?)"
-            }
-        }
-        return null
-    }
+    private fun qualifier(anns: List<Ann>): String? = qualifierOf(anns, qualifiers, code)
 
-    private fun typeDecl(ref: TypeRef?, src: Source, scope: PsiElement?): Type? =
-        if (ref == null || ref.fn) null else index.resolveType(ref.unwrapped().name, src, scope)
+    private fun typeDecl(ref: TypeRef?, src: Source, scope: PsiElement?): Type? = typeDecl(index, ref, src, scope)
 
     private fun scopeOf(anns: List<Ann>) = anns.firstOrNull { it.name in SCOPES }?.name
 
-    /**
-     * Dagger's key for a type: the class with its type arguments (Kotlin's nullability is not part of it). A library's
-     * class is named as its import names it, as two libraries can each have a `TokenBundleRepository`.
-     */
-    private fun bindingKey(ref: TypeRef, src: Source, scope: PsiElement?): String =
-        (typeDecl(ref, src, scope)?.fq ?: src.importedName(ref.name)) + if (ref.args.isEmpty()) "" else ref.args.joinToString(", ", "<", ">") { bindingKey(it, src, scope) }
+    private fun bindingKey(ref: TypeRef, src: Source, scope: PsiElement?): String = bindingKey(index, ref, src, scope)
     // ----- classes -----
     private fun klass(t: Type) {
         val roles = ArrayList<String>()
@@ -156,9 +136,9 @@ class HiltScan(private val code: Code, private val g: Graph) {
     }
 }
 
-private val VM_DELEGATES = setOf("viewModels", "activityViewModels", "hiltNavGraphViewModels", "navGraphViewModels", "viewModel",
+internal val VM_DELEGATES = setOf("viewModels", "activityViewModels", "hiltNavGraphViewModels", "navGraphViewModels", "viewModel",
     "hiltViewModel", "activityViewModel", "sharedViewModel")
-private val VM_CALLS = setOf("hiltViewModel", "viewModel", "hiltActivityViewModel", "koinViewModel", "koinActivityViewModel",
+internal val VM_CALLS = setOf("hiltViewModel", "viewModel", "hiltActivityViewModel", "koinViewModel", "koinActivityViewModel",
     "getViewModel", "koinNavViewModel")
 /** Delegates whose first argument is the navigation graph a ViewModel belongs to. */
 private val GRAPH_VM = setOf("navGraphViewModels", "hiltNavGraphViewModels")
@@ -183,7 +163,8 @@ class ViewModelUses(private val code: Code, private val g: Graph) {
         if (viewmodels.isEmpty()) return
         for (s in code.sources) {
             if (s.isTest) continue
-            for (f in s.fns) for (prm in f.params) {
+            // A @Binds or @Provides that takes the ViewModel registers it (`@Binds @IntoMap @ViewModelKey(...)`): it is no screen.
+            for (f in s.fns) if (!declares(f.anns)) for (prm in f.params) {
                 val vm = vm(prm.type, s, f.psi) ?: continue
                 nodeForFun(g, f, "function")?.let { g.addEdge(it, vm, "uses_viewmodel", s.path, prm.line) }
             }

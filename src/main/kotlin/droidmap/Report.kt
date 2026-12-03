@@ -41,7 +41,8 @@ private fun summary(g: Graph, findings: List<Finding>, out: MutableList<String>)
         "- $dbs Room ${plural(dbs, "database")}, ${g.byKind("room_migration").size} migrations, ${g.byKind("room_schema").size} schema files",
         "- ${g.byKind("nav_destination").count { it.attrs.bool("registered") }} navigation destinations, " +
             "${g.edgesOf("navigates_to").size} navigate calls resolved",
-        "- ${g.byKind("hilt_provider").size} Hilt bindings (@Provides/@Binds), ${g.byKind("koin_definition").size} Koin definitions, " +
+        "- ${g.byKind("hilt_provider").size} Hilt bindings (@Provides/@Binds), " +
+            g.byKind("metro_provider").size.let { if (it > 0) "$it Metro bindings, " else "" } + "${g.byKind("koin_definition").size} Koin definitions, " +
             "${g.byKind("viewmodel").size} ViewModels",
         "- Findings: $errors ${plural(errors, "error")}, $warnings ${plural(warnings, "warning")}; " +
             "${g.unresolved.size} references not resolved", "")
@@ -117,8 +118,9 @@ private fun navigation(g: Graph, out: MutableList<String>) {
 private fun di(g: Graph, out: MutableList<String>) {
     val providers = g.byKind("hilt_provider").sortedBy { it.label }
     val definitions = g.byKind("koin_definition").sortedBy { it.label }
+    val metro = g.byKind("metro_provider").sortedBy { it.label }
     val vms = g.byKind("viewmodel").sortedBy { it.label }
-    if (providers.isEmpty() && definitions.isEmpty() && vms.isEmpty()) return
+    if (providers.isEmpty() && definitions.isEmpty() && metro.isEmpty() && vms.isEmpty()) return
     out += listOf("## Dependency injection", "")
     if (vms.isNotEmpty()) {
         out += listOf("| ViewModel | Injects | Used by |", "|---|---|---|")
@@ -135,6 +137,15 @@ private fun di(g: Graph, out: MutableList<String>) {
             val a = pn.attrs
             val q = a.str("qualifier")?.let { " @$it" } ?: ""
             out.add("| ${pn.label} (${a.str("style")}) | `${a.str("returns")}`$q | ${(a.str("hilt_module") ?: "-").substringAfterLast('.')} |")
+        }
+        out.add("")
+    }
+    if (metro.isNotEmpty()) {
+        out += listOf("| Metro binding | Provides | Declared in |", "|---|---|---|")
+        for (pn in metro) {
+            val a = pn.attrs
+            val q = a.str("qualifier")?.let { " @$it" } ?: ""
+            out.add("| ${pn.label} (${a.str("style")}) | `${a.str("returns")}`$q | ${(a.str("metro_container") ?: "-").substringAfterLast('.')} |")
         }
         out.add("")
     }

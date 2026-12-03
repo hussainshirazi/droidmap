@@ -13,6 +13,7 @@ private fun fromMeta(g: Graph, key: String, rule: Rule, node: (Item) -> String? 
     g.meta.maps(key).map { m -> finding(rule, message(m), m.str("file"), m.int("line"), node(m), id(m)) }
 
 private fun simple(fq: String?) = fq?.substringAfterLast('.')
+private fun onlyTests(m: Map<String, Any?>, verb: String) = if ((m.int("tests") ?: 0) > 0) " (only tests $verb it)" else ""
 private fun quoted(items: List<String>) = items.joinToString(", ") { "\"$it\"" }
 
 internal fun wiring(g: Graph): List<Finding> =
@@ -42,6 +43,24 @@ internal fun wiring(g: Graph): List<Finding> =
             "(\"No Channel found\"), and a foreground service that shows it crashes (\"Bad notification for startForeground\"). Create the channel " +
             "(NotificationManagerCompat.createNotificationChannel) before posting, with the same id"
     } +
+    fromMeta(g, "di_unused_binding", Rule.DI_UNUSED_BINDING, { it.str("node") }, { it.str("key") }) { m ->
+        val type = m.str("type") + (m.str("qualifier")?.let { " @$it" } ?: "")
+        val (what, fix) = when (m.str("how")) {
+            "koin" -> "The Koin definition ${m.str("binding")} provides $type, but nothing gets it from Koin (no get(), inject() or injected constructor takes it)" to "remove it"
+            "contributes" -> "${m.str("binding")}'s @ContributesBinding binds it as $type, but nothing in the project asks for $type, nor for ${m.str("binding")} itself" to
+                "remove the annotation"
+            else -> "${m.str("binding")} ${m.str("how")} $type, but nothing in the project asks for it (no @Inject constructor or field, provider or component accessor takes it)" to
+                "remove it"
+        }
+        "$what: $fix, or baseline the finding if generated code or a library asks for it"
+    } +
+    fromMeta(g, "room_dao_method_unused", Rule.ROOM_DAO_METHOD_UNUSED, { it.str("node") }, { it.str("key") }) { m ->
+        "${m.str("dao")}.${m.str("method")}() is never called by app code${onlyTests(m, "call")}: remove it, or annotate it @VisibleForTesting if tests need it"
+    } +
+    fromMeta(g, "viewmodel_unused", Rule.VIEWMODEL_UNUSED, { it.str("node") }, { it.str("key") }) { m ->
+        "${m.str("viewmodel")} is never got by a screen, fragment or activity, nor named by app code outside its own class and its DI registrations" +
+            "${onlyTests(m, "use")}: remove it and its registrations"
+    } +
     fromMeta(g, "hilt_viewmodel_factory", Rule.HILT_VIEWMODEL_FACTORY, id = { "${it.str("user")} ${it.str("viewmodel")}" }) { m ->
         val vm = m.str("viewmodel")
         val (where, fix) = when (m.str("via")) {
@@ -58,7 +77,7 @@ internal fun wiring(g: Graph): List<Finding> =
         val crash = "DataStore throws IllegalStateException (\"There are multiple DataStores active for the same file\")"
         val provider = m.str("provider")
         if (provider != null) "A DataStore is built in $provider, so each class it is injected into opens the file again and $crash: " +
-            "annotate the provider @Singleton (a Koin single), so the app has one DataStore per file"
+            "${m.str("fix") ?: "annotate the provider @Singleton"}, so the app has one DataStore per file"
         else "${m.strings("sites").size} DataStores open ${m.str("datastore")} (${m.strings("sites").joinToString(", ")}): when the second is used, " +
             "$crash. Keep one, as a top-level delegate or a singleton, and share it"
     } +
@@ -66,7 +85,7 @@ internal fun wiring(g: Graph): List<Finding> =
         val db = m.str("database") ?: "The database"
         "$db is built in ${m.str("provider")}, so each class it is injected into opens another instance: each has its own invalidation " +
             "tracker, so a Flow or LiveData from one does not update when another writes, and each holds its own connections. " +
-            "Annotate the provider @Singleton (a Koin single)"
+            (m.str("fix") ?: "annotate the provider @Singleton").replaceFirstChar { it.uppercase() }
     } +
     fromMeta(g, "nav_route_type_unsupported", Rule.NAV_ROUTE_TYPE_UNSUPPORTED, id = { "${it.str("route")} ${it.str("via")}" }) { m ->
         val props = m.strings("properties")

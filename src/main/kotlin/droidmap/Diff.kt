@@ -230,7 +230,8 @@ private val GROUPS = listOf(
     "Navigation destinations" to setOf("nav_destination"),
     "ViewModels" to setOf("viewmodel"),
     "Room" to setOf("room_database", "room_entity", "room_dao", "room_migration", "room_schema"),
-    "Dependency injection" to setOf("hilt_provider", "hilt_module", "koin_definition", "koin_module", "entry_point", "injectable"),
+    "Dependency injection" to setOf("hilt_provider", "hilt_module", "koin_definition", "koin_module", "metro_provider", "metro_container",
+        "metro_graph", "entry_point", "injectable"),
     "Components" to setOf("component"),
     "Tests" to setOf("test"),
 )

@@ -42,6 +42,9 @@ enum class Rule(val id: String, val severity: String, val description: String) {
     WORKER_INPUT_MISSING("worker-input-missing", "warning", "A worker reads an input key that none of its work requests put, so it is always null"),
     WORKMANAGER_WORKER_RENAMED("workmanager-worker-renamed", "warning", "With --base: a Worker renamed, moved or deleted while users have its periodic work saved, which then fails every time it runs"),
     NOTIFICATION_CHANNEL_MISSING("notification-channel-missing", "warning", "A notification built for a channel id that the app never creates: Android 8 and later do not show it"),
+    DI_UNUSED_BINDING("di-unused-binding", "warning", "A @Provides, @Binds, contributed binding or Koin definition whose type nothing in the project asks for"),
+    ROOM_DAO_METHOD_UNUSED("room-dao-method-unused", "warning", "A Room DAO method that no app code calls"),
+    VIEWMODEL_UNUSED("viewmodel-unused", "warning", "A ViewModel that no screen, fragment or activity gets"),
     ;
 
     /** The rule's page on GitHub. */
@@ -308,6 +311,7 @@ private fun di(g: Graph): List<Finding> {
     }
     for (e in g.edges) {
         if ((e.kind != "injects" && e.kind != "requires") || e.attrs.bool("constructs")) continue // a Koin definition makes what it constructs
+        if (e.attrs.bool("metro")) continue // Metro's compiler reports a missing binding itself
         val t = g.nodes[e.target] ?: continue
         if (t.file == null) continue // not a project class
         if (g.nodes[e.source]?.attrs?.bool("no_factory") == true) continue // an @AssistedInject class built by hand

@@ -1,15 +1,18 @@
 package droidmap.extract
 
 import droidmap.Fn
+import droidmap.has
 import droidmap.Graph
 import droidmap.Source
 import droidmap.Type
 import droidmap.TypeRef
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 
 /** [t] and its project supertypes, nearest first. */
 fun lineage(index: droidmap.Index, t: Type): List<Type> {
@@ -61,8 +64,58 @@ fun inferredReturns(index: droidmap.Index, f: Fn): TypeRef? {
     return index.resolveType(ref.unwrapped().name, owner.src, owner.psi)?.let { TypeRef(it.fq, ref.args) } ?: ref
 }
 
+/** Whether a function or property is abstract (an interface's without a body): on a component, graph or entry point, an accessor. */
+fun isAbstractMember(psi: PsiElement, owner: Type?): Boolean = when (psi) {
+    is KtNamedFunction -> !psi.hasBody()
+    is KtProperty -> psi.hasModifier(KtTokens.ABSTRACT_KEYWORD) ||
+        (owner?.kind == droidmap.TypeKind.INTERFACE && psi.initializer == null && !psi.hasDelegate() && psi.getter?.hasBody() != true)
+    is org.jetbrains.kotlin.com.intellij.psi.PsiMethod -> psi.body == null
+    else -> false
+}
+
+/** Whether a class is abstract or sealed (Kotlin) or abstract (Java): never instantiated itself. */
+fun isAbstractClass(t: Type): Boolean = when (val psi = t.psi) {
+    is org.jetbrains.kotlin.psi.KtClass -> psi.hasModifier(KtTokens.ABSTRACT_KEYWORD) || psi.hasModifier(KtTokens.SEALED_KEYWORD)
+    is org.jetbrains.kotlin.com.intellij.psi.PsiClass -> psi.hasModifierProperty(org.jetbrains.kotlin.com.intellij.psi.PsiModifier.ABSTRACT)
+    else -> false
+}
+
 fun classId(fq: String) = "class::$fq"
 fun funId(fq: String) = "fun::$fq"
+
+/** The project class a type names (Provider<T> and Lazy<T> name T); null for a function type or a library class. */
+fun typeDecl(index: droidmap.Index, ref: TypeRef?, src: Source, scope: PsiElement?): Type? =
+    if (ref == null || ref.fn) null else index.resolveType(ref.unwrapped().name, src, scope)
+
+/**
+ * A dependency injection key for a type (Dagger's and Metro's): the class with its type arguments (Kotlin's nullability is not
+ * part of it). A library's class is named as its import names it, as two libraries can each have a `TokenBundleRepository`.
+ */
+fun bindingKey(index: droidmap.Index, ref: TypeRef, src: Source, scope: PsiElement?): String =
+    (typeDecl(index, ref, src, scope)?.fq ?: src.importedName(ref.name)) +
+        if (ref.args.isEmpty()) "" else ref.args.joinToString(", ", "<", ">") { bindingKey(index, it, src, scope) }
+
+/** Qualifier annotations every project may use without declaring them: javax's and Metro's @Named, Hilt's contexts. */
+val KNOWN_QUALIFIERS = setOf("Named", "ApplicationContext", "ActivityContext")
+
+/** The names of the project's own qualifier annotations (annotation classes annotated @Qualifier), with [KNOWN_QUALIFIERS]. */
+fun qualifierNames(code: droidmap.Code): Set<String> =
+    KNOWN_QUALIFIERS + code.sources.flatMap { s -> s.types.filter { it.kind == droidmap.TypeKind.ANNOTATION && it.anns.has("Qualifier") }.mapNotNull { it.name } }
+
+/** The qualifier among [anns], as `Name(args)` (`Named(io)` with its value worked out, `Named(?)` when it cannot be), or null. */
+fun qualifierOf(anns: List<droidmap.Ann>, qualifiers: Set<String>, code: droidmap.Code): String? {
+    for (a in anns) {
+        if (a.name == "Named") {
+            val v = code.eval.eval(a.args.firstOrNull()?.expr)
+            return if (v is String) "Named($v)" else "Named(?)"
+        }
+        if (a.name in qualifiers) {
+            val args = a.text?.filterNot { it.isWhitespace() }
+            return if (args != null) "${a.name}$args" else a.name
+        }
+    }
+    return null
+}
 
 fun nodeForClass(g: Graph, t: Type, kind: String, attrs: Map<String, Any?> = emptyMap()): String =
     g.addNode(classId(t.fq), kind, t.label, t.src.path, t.line, t.src.module, mapOf("source_set" to t.src.sourceSet, "end_line" to t.endLine) + attrs)

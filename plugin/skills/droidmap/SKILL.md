@@ -1,11 +1,11 @@
 ---
 name: droidmap
-description: Use in an Android project (Kotlin or Java, Gradle) before and after changing Room entities, DAOs, databases or migrations, navigation routes or destinations, ViewModels, Hilt or Koin bindings, WorkManager workers, Gradle modules or their dependencies, or the manifest. droidmap says what depends on the code you are about to change and checks the Android wiring (missing Room migrations and stale schemas, routes no destination registers, missing DI bindings, the Hilt Application, module rules, permissions) that compiles fine but crashes at runtime.
+description: Use in an Android project (Kotlin or Java, Gradle) before and after changing Room entities, DAOs, databases or migrations, navigation routes or destinations, ViewModels, Hilt, Metro or Koin bindings, WorkManager workers, Gradle modules or their dependencies, or the manifest. droidmap says what depends on the code you are about to change and checks the Android wiring (missing Room migrations and stale schemas, routes no destination registers, missing DI bindings, the Hilt Application, module rules, permissions) that compiles fine but crashes at runtime.
 ---
 
 # droidmap
 
-droidmap reads the project's Android wiring (Gradle modules, Room, navigation, Hilt, Koin, WorkManager, the manifest) from source into a graph. Use its MCP tools (`droidmap_*`) when the server is connected; otherwise run the same commands in a shell with `droidmap` (from anywhere inside the project).
+droidmap reads the project's Android wiring (Gradle modules, Room, navigation, Hilt, Metro, Koin, WorkManager, the manifest) from source into a graph. Use its MCP tools (`droidmap_*`) when the server is connected; otherwise run the same commands in a shell with `droidmap` (from anywhere inside the project).
 
 ## Before changing code
 

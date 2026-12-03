@@ -7,7 +7,10 @@ import droidmap.extract.HiltViewModelFactories
 import droidmap.extract.Inputs
 import droidmap.extract.KoinScan
 import droidmap.extract.ManifestScan
+import droidmap.extract.MetroScan
 import droidmap.extract.NavArgs
+import droidmap.extract.UnusedCode
+import droidmap.extract.ViewModelClasses
 import droidmap.extract.NavScan
 import droidmap.extract.NotificationChannels
 import droidmap.extract.RemovedEnumConstants
@@ -36,10 +39,12 @@ fun buildGraph(p: Project, base: String? = null, previous: Code? = null): Built 
     NavScan(p, code, g).run()
     HiltScan(code, g).run()
     KoinScan(p, code, g).run()
+    MetroScan(code, g).run()
     WorkScan(code, g).run()
     FragmentHosts(p, code, g).run()
     ShrinkScan(p, code, g).run()
-    ViewModelUses(code, g).run() // after the DI scans, which mark the ViewModels
+    ViewModelClasses(code, g).run() // after the DI scans, which mark the ViewModels they make
+    ViewModelUses(code, g).run()
     NavArgs(code, g).run() // after the ViewModel uses and the destinations' arguments
     HiltViewModelFactories(code, g).run()
     SingleInstances(code, g).run()
@@ -47,6 +52,7 @@ fun buildGraph(p: Project, base: String? = null, previous: Code? = null): Built 
     ManifestScan(p, code, g).run()
     UndeclaredComponents(p, code, g).run() // after the manifests
     Inputs(code, g).run()
+    UnusedCode(code, g).run() // after the DI scans, the ViewModels' uses and Room
     if (base != null) codeAt(p, base, code)?.let { then ->
         RemovedEnumConstants(code, then, g).run()
         RenamedWorkers(code, then, g).run()

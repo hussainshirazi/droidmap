@@ -40,10 +40,10 @@ class SingleInstances(private val code: Code, private val g: Graph) {
                 c.name in DATASTORE_DELEGATES && c.assignedTo?.delegate != null -> stores.add(Store(c, delegateFile(c)))
                 c.name.startsWith("create") && c.receiver?.substringAfterLast('.') in DATASTORE_FACTORIES -> {
                     stores.add(Store(c, factoryFile(c)))
-                    provider(c)?.let { g.addMeta("datastore_duplicate_file", linkedMapOf("provider" to it, "file" to s.path, "line" to c.line)) }
+                    provider(c)?.let { (p, fix) -> g.addMeta("datastore_duplicate_file", linkedMapOf("provider" to p, "fix" to fix, "file" to s.path, "line" to c.line)) }
                 }
-                c.name == "build" && c.receiver?.contains("databaseBuilder") == true -> provider(c)?.let {
-                    g.addMeta("room_database_unscoped", linkedMapOf("provider" to it, "database" to database(c), "file" to s.path, "line" to c.line))
+                c.name == "build" && c.receiver?.contains("databaseBuilder") == true -> provider(c)?.let { (p, fix) ->
+                    g.addMeta("room_database_unscoped", linkedMapOf("provider" to p, "fix" to fix, "database" to database(c), "file" to s.path, "line" to c.line))
                 }
             }
         }
@@ -73,18 +73,38 @@ class SingleInstances(private val code: Code, private val g: Graph) {
         return builder.typeArgs.firstOrNull()?.simple ?: classRefs(builder.args.getOrNull(1)?.psi).firstOrNull()?.first?.substringAfterLast('.')
     }
 
-    /** The provider around [c] when it is a DI provider that is not a singleton: its name and how it is declared. Null otherwise. */
-    private fun provider(c: Call): String? {
-        val hilt = c.fn?.fq?.let { g.nodes[funId(it)] }?.takeIf { it.hasRole("hilt_provider") }
+    /**
+     * The provider around [c] when it is a DI provider that is not a singleton: its name and how it is declared, and how to make it
+     * one. Null otherwise.
+     */
+    private fun provider(c: Call): Pair<String, String>? {
+        val node = c.fn?.fq?.let { g.nodes[funId(it)] }
+        val hilt = node?.takeIf { it.hasRole("hilt_provider") }
         if (hilt != null) return when (val scope = hilt.attrs.str("scope")) {
             "Singleton" -> null
-            null -> "${hilt.label} (a @Provides without @Singleton)"
-            else -> "${hilt.label} (a @Provides scoped @$scope)"
+            null -> "${hilt.label} (a @Provides without @Singleton)" to "annotate the provider @Singleton"
+            else -> "${hilt.label} (a @Provides scoped @$scope)" to "annotate the provider @Singleton"
+        }
+        val metro = node?.takeIf { it.hasRole("metro_provider") }
+        if (metro != null) {
+            val scope = metro.attrs.str("scope")
+            val fix = "annotate the provider @SingleIn(${rootScopes.singleOrNull() ?: "AppScope"}::class)"
+            return when {
+                scope == null -> "${metro.label} (a Metro @Provides without @SingleIn)" to fix
+                // Scoped to a graph extension's scope (an activity's, a screen's): one per extension.
+                scope.removePrefix("SingleIn(").removeSuffix(")").let { it in extensionScopes && it !in rootScopes } ->
+                    "${metro.label} (a Metro @Provides scoped @$scope, a graph extension's)" to fix
+                else -> null
+            }
         }
         val koin = koinDefinitions[c.src.path]?.firstOrNull { inside(it, c) } ?: return null
         val style = koin.attrs.str("style")
-        return if (style == "single" || style == "singleton") null else "${koin.label} (a Koin $style)"
+        return if (style == "single" || style == "singleton") null else "${koin.label} (a Koin $style)" to "make it a Koin single"
     }
+
+    /** The scopes of Metro's dependency graphs, and of its graph extensions. */
+    private val rootScopes by lazy { g.byKind("metro_graph").filter { !it.attrs.bool("extension") }.mapNotNull { it.attrs.str("scope") }.toSortedSet() }
+    private val extensionScopes by lazy { g.byKind("metro_graph").filter { it.attrs.bool("extension") }.mapNotNull { it.attrs.str("scope") }.toSet() }
 
     private fun inside(n: Node, c: Call) = (n.line ?: Int.MAX_VALUE) <= c.line && c.line <= (n.attrs.int("end_line") ?: -1)
 

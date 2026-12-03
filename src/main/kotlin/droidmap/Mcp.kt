@@ -33,7 +33,7 @@ val TOOLS: List<Map<String, Any?>> = listOf(
         "Run droidmap's rules on the whole project and list what compiles but would crash or lose data at runtime: Room " +
             "(missing or failing migrations, schema files out of date, untested migration steps), navigation (routes nothing " +
             "registers, missing arguments, route types without a NavType, deep links no intent filter accepts), Hilt and Koin " +
-            "bindings, WorkManager setup and inputs, manifest components, permissions, Intent extras and notification channels, " +
+            "bindings, code nothing uses (bindings, DAO methods, ViewModels), WorkManager setup and inputs, manifest components, permissions, Intent extras and notification channels, " +
             "DataStores and databases built more than once, Gson and Moshi models that R8 renames, and Gradle module rules and cycles. " +
             "Use it after editing to confirm nothing new broke; use droidmap_diff for what a change touches and droidmap_explain " +
             "for how to fix a finding. $READ_ONLY Findings recorded in the project's droidmap-baseline.json are left out, with a " +
@@ -76,7 +76,7 @@ val TOOLS: List<Map<String, Any?>> = listOf(
         mapOf("node" to NODE_ARG), listOf("node")),
     tool("droidmap_find", "Find nodes by name",
         "Search the graph's nodes by id or name: modules, Room databases, entities, DAOs and migrations, navigation " +
-            "destinations and routes, screens, ViewModels, injectable classes, Hilt and Koin modules and bindings, components " +
+            "destinations and routes, screens, ViewModels, injectable classes, Hilt, Metro and Koin modules and bindings, components " +
             "and permissions. Case is ignored; an exact name ranks first, then a name that starts with the text, then one that " +
             "contains it. Use it to get the exact name or id that droidmap_impact and droidmap_show need when you know only part " +
             "of it. $READ_ONLY Returns plain text, one node per line: name, kind and file:line (with the id when names repeat); " +

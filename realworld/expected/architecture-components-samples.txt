@@ -2,6 +2,8 @@ gson-model-not-kept PagingWithNetworkSample/app/src/main/java/com/android/exampl
 gson-model-not-kept PagingWithNetworkSample/app/src/main/java/com/android/example/paging/pagingwithnetwork/reddit/api/RedditApi.kt:46
 gson-model-not-kept PagingWithNetworkSample/app/src/main/java/com/android/example/paging/pagingwithnetwork/reddit/api/RedditApi.kt:52
 gson-model-not-kept PagingWithNetworkSample/lib/src/main/java/com/android/example/paging/pagingwithnetwork/reddit/vo/RedditPost.kt:27
+room-dao-method-unused BasicSample/app/src/main/java/com/example/android/persistence/db/dao/CommentDao.java:34
+room-dao-method-unused BasicSample/app/src/main/java/com/example/android/persistence/db/dao/ProductDao.java:40
 room-destructive-fallback GithubBrowserSample/app/src/main/java/com/android/example/github/di/AppModule.kt:50
 room-destructive-fallback PagingWithNetworkSample/app/src/main/java/com/android/example/paging/pagingwithnetwork/reddit/db/RedditDb.kt:43
 room-migration-untested BasicSample/app/src/main/java/com/example/android/persistence/db/AppDatabase.java:42

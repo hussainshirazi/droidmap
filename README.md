@@ -23,7 +23,7 @@ Generic code graphs see classes and calls. They do not see that:
 - a library added `ACCESS_NETWORK_STATE` to your merged manifest;
 - a feature module gets `:core:data` through a convention plugin in `build-logic`, which your module rules forbid.
 
-droidmap reads the Android wiring directly (Gradle, Room, Navigation, Hilt, Koin, the manifest, in Kotlin and Java) and turns it into a graph. Run its rules in CI, get a comment on every pull request saying what the change touches, ask it what depends on a class before you change it, and hand it to an AI agent over MCP.
+droidmap reads the Android wiring directly (Gradle, Room, Navigation, Hilt, Metro, Koin, the manifest, in Kotlin and Java) and turns it into a graph. Run its rules in CI, get a comment on every pull request saying what the change touches, ask it what depends on a class before you change it, and hand it to an AI agent over MCP.
 
 It reads source files only: it never runs Gradle, never compiles your code and never sends anything anywhere. (The GitHub Action runs one Gradle task, for the merged manifest, only when you ask it to.)
 
@@ -249,6 +249,8 @@ Google's [Android CLI](https://developer.android.com/blog/posts/android-cli-now-
 | **Room** | Databases, entities, DAOs (the tables each `@Query` uses and the entities each `@Insert`, `@Update`, `@Delete` or `@Upsert` writes, inherited ones included), manual and auto migrations, the exported schema JSON, the columns each entity has compared with that JSON, and **which `MigrationTestHelper` test covers which migration step**. |
 | **Navigation** | Compose Navigation with string routes (built from constants, templates and helper functions) or type-safe routes, **Navigation 3** (`entry<Key>`, and `NavEntry(key)` in a `when` over the keys), XML navigation graphs (across files, with deep links, menu items and actions that only pop back), and `navigate(...)` calls in Kotlin and Java: with routes, `R.id` actions, **Safe Args** directions (`HomeFragmentDirections.actionHomeToDetail(id)`), and through your own helpers such as `navigateToTab(route)`, up to five helpers deep. |
 | **Hilt** | `@HiltViewModel`s, `@Inject` constructors and fields, `@Provides` and `@Binds` with qualifiers, entry points, and which screens, activities and fragments use which ViewModel. |
+| **Metro** | Dependency graphs and graph extensions with their accessors and factories (`@Provides` and `@Includes` parameters), `@Inject` and `@AssistedInject` classes (on the class or a constructor) and their injected members, `@Provides` and `@Binds` in binding containers, graphs and contributed interfaces, `@ContributesBinding`, `@ContributesIntoSet` and `@ContributesIntoMap` (with `binding<T>()`), `@SingleIn` scopes and qualifiers, and `() -> T`, `Provider` and `Lazy` requests. Metro's compiler already reports missing and duplicate bindings: droidmap adds the graph (impact, pull request comments, MCP answers), unused bindings and providers that build a database or DataStore more than once. |
+| **ViewModels** | Besides the ones Hilt and Koin make, every class that extends `ViewModel` or `AndroidViewModel` (also through your own base classes). |
 | **Koin** | Modules and definitions (`single`, `factory`, `viewModel`, `singleOf(::X)`, `bind`), Koin Annotations (with JSR-330; an annotated class counts only in a package a module's `@ComponentScan` covers), and what each definition gets with `get()`; `koinViewModel`, `koinInject` and `by inject()` uses. |
 | **Manifest** | Permissions (including `tools:node="remove"`) and components from the source manifests, and, when a build has produced it, the merged manifest's permissions with the library that added each. |
 
@@ -315,6 +317,9 @@ Exit codes: 0 when done, 1 when `check` finds something at `--fail-on` or above 
 | [`workmanager-worker-renamed`](docs/rules/workmanager-worker-renamed.md) | warning | with `--base REF`: a Worker renamed, moved or deleted while users have its periodic work saved: it fails every time it runs, and `KEEP` keeps it |
 | [`worker-input-missing`](docs/rules/worker-input-missing.md) | warning | a worker that reads an input key none of its work requests put: always null |
 | [`koin-missing-definition`](docs/rules/koin-missing-definition.md) | warning | a type Koin is asked for (`get()`, `inject()`, `koinInject()`) that no Koin definition provides: `NoDefinitionFoundException` at runtime |
+| [`di-unused-binding`](docs/rules/di-unused-binding.md) | warning | a `@Provides`, `@Binds`, `@ContributesBinding` or Koin definition whose type nothing in the project asks for (Hilt, Dagger, Metro, kotlin-inject, Anvil, Koin) |
+| [`room-dao-method-unused`](docs/rules/room-dao-method-unused.md) | warning | a Room DAO method no app code calls (the finding says when only tests do) |
+| [`viewmodel-unused`](docs/rules/viewmodel-unused.md) | warning | a ViewModel no screen, fragment or activity gets, and that app code names nowhere but in its own class and its registrations |
 | [`gradle-unknown-project`](docs/rules/gradle-unknown-project.md) | error | a project dependency on a module settings does not include |
 | [`gradle-forbidden-dependency`](docs/rules/gradle-forbidden-dependency.md) | error | a dependency your `[[gradle.forbid]]` rules ban |
 | [`gradle-cycle`](docs/rules/gradle-cycle.md) | error | modules that depend on each other in a cycle |
@@ -358,7 +363,7 @@ An unknown rule name or severity is an error, so a typo never leaves a rule sile
 
 An edge always means *source depends on target*, so impact is a walk backwards. Paths are relative to the project root and the output is deterministic, so it diffs cleanly. `--node-link` also writes the networkx node-link shape that tools such as graphify read.
 
-Node kinds: `module`, `room_database`, `room_entity`, `room_dao`, `room_migration`, `room_schema`, `test`, `nav_destination`, `nav_route`, `screen`, `function`, `viewmodel`, `injectable`, `hilt_module`, `hilt_provider`, `koin_module`, `koin_definition`, `entry_point`, `component`, `permission`, `class`.
+Node kinds: `module`, `room_database`, `room_entity`, `room_dao`, `room_migration`, `room_schema`, `test`, `nav_destination`, `nav_route`, `screen`, `function`, `viewmodel`, `injectable`, `hilt_module`, `hilt_provider`, `koin_module`, `koin_definition`, `metro_graph`, `metro_container`, `metro_provider`, `entry_point`, `component`, `permission`, `class`.
 
 Edge kinds: `depends_on`, `contains_entity`, `contains_dao`, `queries`, `writes`, `has_schema`, `migrates`, `tests`, `registers`, `shows`, `navigates_to`, `starts_at`, `uses_viewmodel`, `injects`, `bound_by`, `requires`, `declared_in`, `uses_permission`, `declares`.
 

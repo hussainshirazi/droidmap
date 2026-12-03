@@ -581,7 +581,8 @@ class CasesTest {
                 import com.x.data.Repo
                 import com.x.feature.Store
                 import org.koin.core.annotation.KoinViewModel
-                @KoinViewModel class HomeViewModel(repo: Repo, store: Store) : ViewModel()""")
+                @KoinViewModel class HomeViewModel(repo: Repo, store: Store) : ViewModel()
+                fun HomeScreen(vm: HomeViewModel) {}""")
         val (_, f) = build(*files)
         assertEquals(listOf("HomeViewModel gets Store from Koin, but FeatureStore (@Single), which would provide it, is in com.x.feature, " +
             "which no @ComponentScan covers, so Koin never defines it (NoDefinitionFoundException at runtime): add the package to a module's @ComponentScan"),
@@ -603,7 +604,8 @@ class CasesTest {
                 package com.x.ui
                 import dagger.hilt.android.lifecycle.HiltViewModel
                 import javax.inject.Inject
-                @HiltViewModel class HomeViewModel @Inject constructor(cached: Result<Int>) : ViewModel()""",
+                @HiltViewModel class HomeViewModel @Inject constructor(cached: Result<Int>) : ViewModel()
+                fun HomeScreen(vm: HomeViewModel) {}""",
             "app/src/main/kotlin/com/x/ui/Base.kt" to """
                 package com.x.ui
                 abstract class Base { class Inner }
@@ -1054,8 +1056,9 @@ allowed_permissions = ["android.permission.INTERNET"]""",
         assertTrue(g.edge("uses_viewmodel", "MainActivity", "HomeViewModel"))
         assertTrue(g.edge("navigates_to", "openDetail", "@id/detail"))
         assertEquals("app/src/main/java/com/x/MainActivity.java", g.nodes.getValue("class::com.x.MainActivity").file)
-        // Only the binding nobody provides; the columns, the migration and its test all match.
-        assertEquals(listOf("hilt-missing-binding Analytics"), f.map { "${it.rule} ${it.node?.substringAfterLast('.')}" })
+        // Only the binding nobody provides and the two DAO methods nothing calls; the columns, the migration and its test all match.
+        assertEquals(listOf("hilt-missing-binding Analytics", "room-dao-method-unused ItemDao.all()", "room-dao-method-unused ItemDao.insert()"),
+            f.map { "${it.rule} ${if (it.rule.startsWith("room")) it.message.substringBefore(' ') else it.node?.substringAfterLast('.')}" })
 
         // A field added without a version bump; a String without @NonNull is a nullable column.
         val (_, stale) = build(*javaApp("public String title;\n    public String note;\n    public int rating;"))
@@ -1145,8 +1148,10 @@ allowed_permissions = ["android.permission.INTERNET"]""",
         assertTrue(g.edge("uses_viewmodel", "HomeScreen", "HomeViewModel") && g.edge("bound_by", "TimeSource", "Clock"))
         // An expect class and its two actuals are one type.
         assertTrue(g.edge("bound_by", "Platform", "dataModule.single Platform"))
-        assertEquals(listOf("koin-missing-definition Analytics", "koin-missing-definition Missing"),
-            f.map { "${it.rule} ${it.node?.substringAfterLast('.')}" }.sorted())
+        // Nothing gets DetailViewModel's factory or SettingsViewModel.
+        assertEquals(listOf("di-unused-binding dataModule.factory DetailViewModel", "koin-missing-definition Analytics", "koin-missing-definition Missing",
+            "viewmodel-unused SettingsViewModel"),
+            f.map { "${it.rule} ${if (it.rule == "di-unused-binding") g.label(it.node!!) else it.node?.substringAfterLast('.')}" }.sorted())
     }
 
     /** Runs the CLI: (exit code, what it printed). */
