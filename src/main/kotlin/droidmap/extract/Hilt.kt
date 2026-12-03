@@ -63,9 +63,12 @@ class HiltScan(private val code: Code, private val g: Graph) {
 
     private fun scopeOf(anns: List<Ann>) = anns.firstOrNull { it.name in SCOPES }?.name
 
-    /** Dagger's key for a type: the class with its type arguments (Kotlin's nullability is not part of it). */
+    /**
+     * Dagger's key for a type: the class with its type arguments (Kotlin's nullability is not part of it). A library's
+     * class is named as its import names it, as two libraries can each have a `TokenBundleRepository`.
+     */
     private fun bindingKey(ref: TypeRef, src: Source, scope: PsiElement?): String =
-        (typeDecl(ref, src, scope)?.fq ?: ref.name) + if (ref.args.isEmpty()) "" else ref.args.joinToString(", ", "<", ">") { bindingKey(it, src, scope) }
+        (typeDecl(ref, src, scope)?.fq ?: src.importedName(ref.name)) + if (ref.args.isEmpty()) "" else ref.args.joinToString(", ", "<", ">") { bindingKey(it, src, scope) }
     // ----- classes -----
     private fun klass(t: Type) {
         val roles = ArrayList<String>()

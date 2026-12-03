@@ -87,7 +87,7 @@ class SampleProjectTest {
         assertEdge("uses_viewmodel", "HomeScreen", "HomeViewModel")
         assertEdge("uses_viewmodel", "MainActivity", "HomeViewModel")
         assertEdge("injects", "MainActivity", "ItemRepository") // @Inject lateinit var
-        val quals = g.byKind("hilt_provider").filter { it.attrs.str("returns") == "CoroutineDispatcher" }
+        val quals = g.byKind("hilt_provider").filter { it.attrs.str("returns") == "kotlinx.coroutines.CoroutineDispatcher" }
             .map { it.attrs.str("qualifier") ?: "" }.sorted()
         assertEquals(listOf("Dispatcher(Which.Default)", "Dispatcher(Which.IO)"), quals)
     }

@@ -104,6 +104,26 @@ class RealAppsTest {
     }
 
     @Test
+    fun hiltKeysOfLibraryClassesWithOneName() {
+        // Pocket Casts' Wear app: Horologist has a TokenBundleRepository for the phone and another for the watch.
+        fun module(name: String, lib: String) = """
+            package com.x
+            $hiltImports
+            import $lib.TokenBundleRepository
+            import $lib.TokenBundleRepositoryImpl
+            @Module @InstallIn(SingletonComponent::class) object $name { @Provides fun repo(): TokenBundleRepository<Token> = TokenBundleRepositoryImpl() }"""
+        fun duplicates(phoneLib: String) = build(*app,
+            "app/src/main/kotlin/com/x/Token.kt" to """
+                package com.x
+                class Token""",
+            "app/src/main/kotlin/com/x/PhoneModule.kt" to module("PhoneModule", phoneLib),
+            "app/src/main/kotlin/com/x/WatchModule.kt" to module("WatchModule", "com.google.horologist.auth.data.tokenshare"),
+        ).second.of("hilt-duplicate-binding")
+        assertEquals(emptyList(), duplicates("com.google.horologist.auth.data.phone.tokenshare"))
+        assertEquals(1, duplicates("com.google.horologist.auth.data.tokenshare").size)
+    }
+
+    @Test
     fun koinDefinitionsMadeByFunctions() {
         val (_, f) = build(*app,
             "app/src/main/kotlin/com/x/vib/Vibrator.kt" to """

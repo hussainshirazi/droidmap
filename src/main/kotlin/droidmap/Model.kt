@@ -146,6 +146,12 @@ class Source(
     fun line(el: PsiElement): Int = lineAt(el.textOffset)
     val isTest get() = isTestSet(sourceSet)
     fun importsFrom(prefix: String): Boolean = imports.values.any { it.startsWith(prefix) } || starImports.any { it.startsWith(prefix) }
+
+    /** [name] as written here, qualified by this file's import of its first part (a library's `TokenBundleRepository`); as written without one. */
+    fun importedName(name: String): String {
+        val first = name.substringBefore('.')
+        return imports[first]?.let { it + name.removePrefix(first) } ?: name
+    }
 }
 
 /** Classes named as `Name::class` (Kotlin) or `Name.class` (Java) under [el]. */
